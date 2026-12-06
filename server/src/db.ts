@@ -116,6 +116,33 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (student_id, external_id)
   );
   `,
+  // Material Store: topics under a course, and the student's material under a topic.
+  `
+  CREATE TABLE topics (
+    id         TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    course_id  TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX topics_by_course ON topics (student_id, course_id, name COLLATE NOCASE);
+  CREATE TABLE materials (
+    id           TEXT PRIMARY KEY,
+    student_id   TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    topic_id     TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    exam_item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    note         TEXT,
+    slide_name   TEXT,
+    slide_text   TEXT,
+    slide_pages  INTEGER,
+    little_text  INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    CHECK (note IS NOT NULL OR slide_name IS NOT NULL)
+  );
+  CREATE INDEX materials_by_topic ON materials (student_id, topic_id);
+  `,
 ];
 
 /**

@@ -160,6 +160,17 @@ export class ScheduleService {
     return this.repo.createManualCourse(studentId, name, code);
   }
 
+  /** One of the student's courses, or null; for other subsystems that keep data under a course. */
+  findCourse(studentId: string, courseId: string): Course | null {
+    return this.repo.findCourse(studentId, courseId);
+  }
+
+  /** One of the student's items with its study time resolved, or null. */
+  findItem(studentId: string, itemId: string): Item | null {
+    const item = this.repo.findItem(studentId, itemId);
+    return item ? this.present(item) : null;
+  }
+
   /** The schedule from `from` for a number of days, or up to an end instant. */
   getWeek(studentId: string, from: Date, until: number | Date = 7): Week {
     const to = until instanceof Date ? until : new Date(from.getTime() + until * DAY_MS);

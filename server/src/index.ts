@@ -6,6 +6,8 @@ import { HttpCanvasClient } from "./canvas/HttpCanvasClient.js";
 import { CanvasReaderRepository } from "./canvasReader/CanvasReaderRepository.js";
 import { CanvasReaderService } from "./canvasReader/CanvasReaderService.js";
 import { loadConfig } from "./config.js";
+import { MaterialRepository } from "./materials/MaterialRepository.js";
+import { MaterialService } from "./materials/MaterialService.js";
 import { openDb } from "./db.js";
 import { PLANNER_DEFAULTS } from "./planner/config.js";
 import { PlannerRepository } from "./planner/PlannerRepository.js";
@@ -42,7 +44,9 @@ const canvasReader = new CanvasReaderService(
   },
 );
 
-const app = createApp({ accounts, canvasReader, schedule, planner });
+const materials = new MaterialService(new MaterialRepository(db), schedule);
+
+const app = createApp({ accounts, canvasReader, schedule, planner, materials });
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);

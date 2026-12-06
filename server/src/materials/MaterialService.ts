@@ -1,0 +1,247 @@
+import { NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
+import type { MaterialRepository, SlideColumns, StoredMaterial } from "./MaterialRepository.js";
+import {
+  NOTE_MAX,
+  TOPIC_NAME_MAX,
+  type MaterialDetail,
+  type MaterialSaved,
+  type MaterialSummary,
+  type SlideFile,
+  type Topic,
+  type TopicSummary,
+} from "./types.js";
+
+/** A topic name already used in the course, ignoring case. */
+export class TopicExistsError extends Error {
+  constructor() {
+    super("This course already has a topic with that name");
+    this.name = "TopicExistsError";
+  }
+}
+
+/** Material details that don't fit the rules; the message says which. */
+export class InvalidMaterialError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidMaterialError";
+  }
+}
+
+export const LITTLE_TEXT_WARNING =
+  "Cue found little text in these slides. Scanned slides and text inside pictures can't be read. " +
+  "Add a note in your own words so quizzes have something to use.";
+export const TEXT_CUT_WARNING = "These slides have more text than Cue keeps, so Cue kept the first part.";
+
+/** Under this many characters in all, or under `LITTLE_TEXT_PER_PAGE` per page, a slide file has little text. */
+export const LITTLE_TEXT_TOTAL = 200;
+export const LITTLE_TEXT_PER_PAGE = 30;
+
+export function hasLittleText(text: string, pages: number): boolean {
+  const length = text.replace(/\s+/g, "").length;
+  return length < LITTLE_TEXT_TOTAL || length / Math.max(pages, 1) < LITTLE_TEXT_PER_PAGE;
+}
+
+/** Where new material goes: an existing topic, or a topic of the course by name (made when it doesn't exist). */
+export type TopicChoice = { topicId: string } | { courseId: string; topicName: string };
+
+export interface NewMaterial {
+  topic: TopicChoice;
+  note: string | null;
+  examId: string | null;
+  slides: SlideFile | null;
+}
+
+/** Only the fields given change. `slides: null` removes the slides. */
+export interface MaterialChanges {
+  topicId?: string;
+  note?: string | null;
+  examId?: string | null;
+  slides?: SlideFile | null;
+}
+
+export interface MaterialOptions {
+  now?: () => Date;
+}
+
+/**
+ * Material Store (R5): a student's topics in a course and the material under them, a note, slide text or
+ * both, optionally for one exam of the course. Courses and exams are checked through the Schedule Manager.
+ */
+export class MaterialService {
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly repo: MaterialRepository,
+    private readonly schedule: ScheduleService,
+    opts: MaterialOptions = {},
+  ) {
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  // --- Topics ---
+
+  listTopics(studentId: string, courseId: string): TopicSummary[] {
+    this.checkCourse(studentId, courseId);
+    return this.repo
+      .listTopics(studentId, courseId)
+      .map((t) => ({ id: t.id, name: t.name, materialCount: t.materialCount, lastResult: null }));
+  }
+
+  addTopic(studentId: string, courseId: string, name: string): Topic {
+    this.checkCourse(studentId, courseId);
+    const clean = topicName(name);
+    if (this.repo.findTopicByName(studentId, courseId, clean)) throw new TopicExistsError();
+    return this.repo.insertTopic(studentId, courseId, clean, this.stamp());
+  }
+
+  renameTopic(studentId: string, topicId: string, name: string): Topic {
+    const topic = this.findTopic(studentId, topicId);
+    const clean = topicName(name);
+    const same = this.repo.findTopicByName(studentId, topic.courseId, clean);
+    if (same && same.id !== topic.id) throw new TopicExistsError();
+    this.repo.renameTopic(studentId, topicId, clean, this.stamp());
+    return this.repo.findTopic(studentId, topicId)!;
+  }
+
+  /** Deletes the topic and its material. */
+  deleteTopic(studentId: string, topicId: string): void {
+    if (!this.repo.deleteTopic(studentId, topicId)) throw new NotFoundError("Topic");
+  }
+
+  getTopic(studentId: string, topicId: string): { topic: Topic; materials: MaterialSummary[] } {
+    const topic = this.findTopic(studentId, topicId);
+    return { topic, materials: this.repo.listMaterialsOfTopic(studentId, topicId).map((m) => this.summary(studentId, m)) };
+  }
+
+  // --- Material ---
+
+  /** Every material of the course, for choosing what a quiz uses. */
+  courseMaterial(studentId: string, courseId: string): MaterialSummary[] {
+    this.checkCourse(studentId, courseId);
+    return this.repo.listMaterialsOfCourse(studentId, courseId).map((m) => this.summary(studentId, m));
+  }
+
+  getMaterial(studentId: string, id: string): MaterialDetail {
+    const m = this.findMaterial(studentId, id);
+    return { ...this.summary(studentId, m), slideText: m.slideText };
+  }
+
+  addMaterial(studentId: string, v: NewMaterial): MaterialSaved {
+    const note = noteText(v.note);
+    if (note === null && v.slides === null) throw new InvalidMaterialError("Add a note, a slide file or both");
+    return this.repo.transaction(() => {
+      const topic = this.chooseTopic(studentId, v.topic);
+      this.checkExam(studentId, v.examId, topic.courseId);
+      const stored = this.repo.insertMaterial(
+        studentId,
+        { topicId: topic.id, examId: v.examId, note, ...slideColumns(v.slides) },
+        this.stamp(),
+      );
+      return { material: this.summary(studentId, stored), warning: warningFor(v.slides) };
+    });
+  }
+
+  updateMaterial(studentId: string, id: string, v: MaterialChanges): MaterialSaved {
+    const saved = this.findMaterial(studentId, id);
+    const topic = this.findTopic(studentId, v.topicId ?? saved.topicId);
+    const current = this.findTopic(studentId, saved.topicId);
+    if (topic.courseId !== current.courseId) throw new InvalidMaterialError("topicId: must be a topic of the same course");
+    const note = "note" in v ? noteText(v.note ?? null) : saved.note;
+    const slides: SlideColumns =
+      v.slides === undefined
+        ? { slideName: saved.slideName, slideText: saved.slideText, slidePages: saved.slidePages, littleText: saved.littleText }
+        : slideColumns(v.slides);
+    if (note === null && slides.slideName === null) {
+      throw new InvalidMaterialError("Material needs a note or a slide file; delete it instead");
+    }
+    const examId = "examId" in v ? (v.examId ?? null) : saved.examId;
+    if (examId !== saved.examId || topic.id !== saved.topicId) this.checkExam(studentId, examId, topic.courseId);
+    const stored = this.repo.updateMaterial(studentId, id, { topicId: topic.id, examId, note, ...slides }, this.stamp());
+    return { material: this.summary(studentId, stored), warning: v.slides ? warningFor(v.slides) : null };
+  }
+
+  deleteMaterial(studentId: string, id: string): void {
+    if (!this.repo.deleteMaterial(studentId, id)) throw new NotFoundError("Material");
+  }
+
+  // --- Helpers ---
+
+  private chooseTopic(studentId: string, choice: TopicChoice): Topic {
+    if ("topicId" in choice) return this.findTopic(studentId, choice.topicId);
+    this.checkCourse(studentId, choice.courseId);
+    const name = topicName(choice.topicName);
+    return this.repo.findTopicByName(studentId, choice.courseId, name) ?? this.repo.insertTopic(studentId, choice.courseId, name, this.stamp());
+  }
+
+  /** An exam link must point at one of the student's exams in the topic's course. */
+  private checkExam(studentId: string, examId: string | null, courseId: string): void {
+    if (examId === null) return;
+    const item = this.schedule.findItem(studentId, examId);
+    if (!item) throw new NotFoundError("Exam");
+    if (item.kind !== "exam" || item.courseId !== courseId) {
+      throw new InvalidMaterialError("examId: must be an exam in the topic's course");
+    }
+  }
+
+  private checkCourse(studentId: string, courseId: string): void {
+    if (!this.schedule.findCourse(studentId, courseId)) throw new NotFoundError("Course");
+  }
+
+  private findTopic(studentId: string, topicId: string): Topic {
+    const topic = this.repo.findTopic(studentId, topicId);
+    if (!topic) throw new NotFoundError("Topic");
+    return topic;
+  }
+
+  private findMaterial(studentId: string, id: string): StoredMaterial {
+    const m = this.repo.findMaterial(studentId, id);
+    if (!m) throw new NotFoundError("Material");
+    return m;
+  }
+
+  /** The material as the app shows it; the exam's title comes from the Schedule Manager. */
+  private summary(studentId: string, m: StoredMaterial): MaterialSummary {
+    const exam = m.examId ? this.schedule.findItem(studentId, m.examId) : null;
+    return {
+      id: m.id,
+      topicId: m.topicId,
+      note: m.note,
+      slideName: m.slideName,
+      slidePages: m.slidePages,
+      littleText: m.littleText,
+      examId: m.examId,
+      examTitle: exam?.title ?? null,
+      updatedAt: m.updatedAt,
+    };
+  }
+
+  private stamp(): string {
+    return this.now().toISOString();
+  }
+}
+
+function topicName(raw: string): string {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (name.length === 0 || name.length > TOPIC_NAME_MAX) {
+    throw new InvalidMaterialError(`Topic names are 1 to ${TOPIC_NAME_MAX} characters`);
+  }
+  return name;
+}
+
+/** A note as stored: trimmed, null when empty. */
+function noteText(raw: string | null): string | null {
+  const note = raw?.trim() ?? "";
+  if (note.length > NOTE_MAX) throw new InvalidMaterialError(`Notes are at most ${NOTE_MAX} characters`);
+  return note.length === 0 ? null : note;
+}
+
+function slideColumns(slides: SlideFile | null): SlideColumns {
+  if (!slides) return { slideName: null, slideText: null, slidePages: null, littleText: false };
+  return { slideName: slides.name, slideText: slides.text, slidePages: slides.pages, littleText: hasLittleText(slides.text, slides.pages) };
+}
+
+function warningFor(slides: SlideFile | null): string | null {
+  if (!slides) return null;
+  if (hasLittleText(slides.text, slides.pages)) return LITTLE_TEXT_WARNING;
+  return slides.cut ? TEXT_CUT_WARNING : null;
+}

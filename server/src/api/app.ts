@@ -11,6 +11,7 @@ import {
   SyncExpiredError,
   type CanvasReaderService,
 } from "../canvasReader/CanvasReaderService.js";
+import { InvalidMaterialError, TopicExistsError, type MaterialService } from "../materials/MaterialService.js";
 import { isValidTimeZone } from "../planner/time.js";
 import type { PlannerService } from "../planner/PlannerService.js";
 import { BlockMoveError, InvalidItemError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
@@ -20,6 +21,7 @@ export interface Services {
   canvasReader: CanvasReaderService;
   schedule: ScheduleService;
   planner: PlannerService;
+  materials: MaterialService;
 }
 
 const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "must be an ISO date");
@@ -88,6 +90,24 @@ const schemas = {
     })
     .partial(),
   status: z.object({ status: z.enum(["not_started", "in_progress", "done", "postponed"]) }),
+  topicName: z.object({ name: z.string().max(200) }),
+  // Lengths are checked by the Material Store, which gives the student the reason.
+  newMaterial: z
+    .object({
+      topicId: z.string().uuid().optional(),
+      courseId: z.string().uuid().optional(),
+      topicName: z.string().max(200).optional(),
+      note: z.string().max(20_000).nullable().optional(),
+      examId: z.string().uuid().nullable().optional(),
+    })
+    .refine((m) => (m.topicId !== undefined) !== (m.courseId !== undefined && m.topicName !== undefined), {
+      message: "give topicId, or courseId and topicName",
+    }),
+  editMaterial: z.object({
+    topicId: z.string().uuid().optional(),
+    note: z.string().max(20_000).nullable().optional(),
+    examId: z.string().uuid().nullable().optional(),
+  }),
 };
 
 type Authed = Request & CurrentDevice;
@@ -247,6 +267,55 @@ export function createApp(s: Services) {
     res.status(204).end();
   });
 
+  // --- Material Store (R5) ---
+  api.get("/courses/:courseId/topics", (req, res) => {
+    res.json({ topics: s.materials.listTopics(sid(req), String(req.params.courseId)) });
+  });
+
+  api.post("/courses/:courseId/topics", (req, res) => {
+    const { name } = schemas.topicName.parse(req.body);
+    res.status(201).json(s.materials.addTopic(sid(req), String(req.params.courseId), name));
+  });
+
+  api.get("/courses/:courseId/material", (req, res) => {
+    res.json({ materials: s.materials.courseMaterial(sid(req), String(req.params.courseId)) });
+  });
+
+  api.get("/topics/:id", (req, res) => {
+    res.json(s.materials.getTopic(sid(req), String(req.params.id)));
+  });
+
+  api.patch("/topics/:id", (req, res) => {
+    const { name } = schemas.topicName.parse(req.body);
+    res.json(s.materials.renameTopic(sid(req), String(req.params.id), name));
+  });
+
+  api.delete("/topics/:id", (req, res) => {
+    s.materials.deleteTopic(sid(req), String(req.params.id));
+    res.status(204).end();
+  });
+
+  api.post("/materials", (req, res) => {
+    const body = schemas.newMaterial.parse(req.body);
+    const topic = body.topicId !== undefined ? { topicId: body.topicId } : { courseId: body.courseId!, topicName: body.topicName! };
+    res.status(201).json(
+      s.materials.addMaterial(sid(req), { topic, note: body.note ?? null, examId: body.examId ?? null, slides: null }),
+    );
+  });
+
+  api.get("/materials/:id", (req, res) => {
+    res.json(s.materials.getMaterial(sid(req), String(req.params.id)));
+  });
+
+  api.patch("/materials/:id", (req, res) => {
+    res.json(s.materials.updateMaterial(sid(req), String(req.params.id), schemas.editMaterial.parse(req.body)));
+  });
+
+  api.delete("/materials/:id", (req, res) => {
+    s.materials.deleteMaterial(sid(req), String(req.params.id));
+    res.status(204).end();
+  });
+
   app.use("/api", api);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -263,6 +332,8 @@ function describe(err: unknown): [number, string, string] {
   if (err instanceof SyntaxError) return [400, "invalid_json", "Request body is not valid JSON"];
   if (err instanceof InvalidItemError) return [400, "invalid_request", err.message];
   if (err instanceof NotFoundError) return [404, "not_found", err.message];
+  if (err instanceof InvalidMaterialError) return [400, "invalid_request", err.message];
+  if (err instanceof TopicExistsError) return [409, "topic_exists", err.message];
   if (err instanceof BlockMoveError) return [409, "block_move_invalid", err.message];
   if (err instanceof InvalidCanvasUrlError) return [400, "invalid_canvas_url", err.message];
   if (err instanceof AccountNotLinkedError) return [409, "account_not_linked", err.message];

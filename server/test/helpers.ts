@@ -8,6 +8,8 @@ import { FakeCanvasClient } from "../src/canvas/FakeCanvasClient.js";
 import { CanvasReaderRepository } from "../src/canvasReader/CanvasReaderRepository.js";
 import { CanvasReaderService } from "../src/canvasReader/CanvasReaderService.js";
 import { openDb } from "../src/db.js";
+import { MaterialRepository } from "../src/materials/MaterialRepository.js";
+import { MaterialService } from "../src/materials/MaterialService.js";
 import { PLANNER_DEFAULTS } from "../src/planner/config.js";
 import { PlannerRepository } from "../src/planner/PlannerRepository.js";
 import { PlannerService } from "../src/planner/PlannerService.js";
@@ -63,7 +65,8 @@ export function setup(opts: { login?: boolean } = {}) {
     },
     { secretKey, accounts, now, login: opts.login === false ? null : login },
   );
-  const app = createApp({ accounts, canvasReader, schedule, planner });
+  const materials = new MaterialService(new MaterialRepository(db), schedule, { now });
+  const app = createApp({ accounts, canvasReader, schedule, planner, materials });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
   async function newStudent() {

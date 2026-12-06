@@ -64,17 +64,36 @@ describe("migrations", () => {
     db.prepare(`INSERT INTO items (id, student_id, source, external_id, kind, title, due_at, created_at, updated_at)
                 VALUES ('i1', 's1', 'manual', 'i1', 'assignment', 'Essay', NULL, 'x', 'x')`).run();
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(4);
+    expect(db.pragma("user_version", { simple: true })).toBe(5);
     const cols = (db.prepare("PRAGMA table_info(items)").all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(["ends_at", "all_day", "study_minutes"]));
     expect(db.prepare("SELECT title, all_day FROM items").get()).toEqual({ title: "Essay", all_day: 0 });
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('study_blocks','planner_settings')").all()).toHaveLength(2);
   });
 
+  it("adds the Material Store's tables to a database at version 4, keeping its rows", () => {
+    const db = openDb(":memory:");
+    db.exec("DROP TABLE materials; DROP TABLE topics;");
+    db.pragma("user_version = 4");
+    const sid = new AccountRepository(db).create().studentId;
+    const course = new ScheduleRepository(db).createManualCourse(sid, "Math", null);
+
+    migrate(db);
+
+    expect(db.pragma("user_version", { simple: true })).toBe(5);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('topics', 'materials')").all()).toHaveLength(2);
+    expect(new ScheduleRepository(db).findCourse(sid, course.id)).toMatchObject({ name: "Math" });
+    // A material needs a note or a slide file.
+    db.prepare("INSERT INTO topics VALUES ('t1', ?, ?, 'Limits', 'x', 'x')").run(sid, course.id);
+    expect(() =>
+      db.prepare("INSERT INTO materials (id, student_id, topic_id, created_at, updated_at) VALUES ('m1', ?, 't1', 'x', 'x')").run(sid),
+    ).toThrow(/CHECK/);
+  });
+
   it("runs each migration once", () => {
     const db = openDb(":memory:");
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(4);
+    expect(db.pragma("user_version", { simple: true })).toBe(5);
   });
 
   it("reads and writes the new item fields", () => {
@@ -93,7 +112,7 @@ describe("migrations", () => {
     db.prepare("INSERT INTO students VALUES ('s1', 'h', '2026-11-01T00:00:00Z')").run();
     db.prepare("INSERT INTO canvas_connections (student_id, base_url, token_sealed, last_synced_at) VALUES ('s1', 'https://c.edu', 'sealed', '2026-11-01T00:00:00Z')").run();
     migrate(db);
-    expect(db.pragma("user_version", { simple: true })).toBe(4);
+    expect(db.pragma("user_version", { simple: true })).toBe(5);
     expect(db.prepare("SELECT * FROM canvas_connections").get()).toEqual({
       student_id: "s1",
       base_url: "https://c.edu",
@@ -110,7 +129,7 @@ describe("migrations", () => {
     db.exec(ORIGINAL_SCHEMA);
     migrate(db); // build the schema at version 2 first, then rewind students to the old shape
     db.pragma("foreign_keys = OFF");
-    db.exec(`DROP TABLE devices; DROP TABLE canvas_skipped;
+    db.exec(`DROP TABLE devices; DROP TABLE canvas_skipped; DROP TABLE materials; DROP TABLE topics;
       CREATE TABLE students_old (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
       DROP TABLE students; ALTER TABLE students_old RENAME TO students;`);
     db.pragma("foreign_keys = ON");
