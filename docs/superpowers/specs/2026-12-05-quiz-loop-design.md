@@ -1,7 +1,7 @@
 # Study material, quizzes on request and weak topics (design)
 
 Date: 2026-12-05
-Status: draft for approval
+Status: approved 2026-12-06, with changes (folded in below and listed in section 14)
 Builds on: *Cue Architecture and Design* (repo root PDF, "the P2 design"), the P1 requirements R5–R7 and N1, N3, N4, and the current code on `main`.
 
 Marked **(decided)** = given in the requirements or the P2 design. Marked **(my call)** = a proposal in this document; check these while reading.
@@ -71,7 +71,7 @@ On the server, inside the Material Store **(decided: Table 1)**: `unpdf` (pdf.js
 
 ### Which material goes in one request
 
-The selected material may be longer than one request should carry. **Approach: share the cap equally among the selected material** (unused share goes to the others), starting each share at a random paragraph so repeated quizzes cover different parts, and tell the student when Cue used only part. **(my call)** Rejected: sending only the beginning (repeat quizzes would always cover the first slides), or several requests per quiz (cost and wait).
+The selected material may be longer than one request should carry. **Approach: share the cap equally among the selected material** (unused share goes to the others), starting each share at a random paragraph so repeated quizzes cover different parts, and tell the student when Cue used only part. **(my call)** The random paragraph comes from a random source injected into the Quiz Runner (`random: () => number`, default `Math.random`), so tests are deterministic. **(decided)** Rejected: sending only the beginning (repeat quizzes would always cover the first slides), or several requests per quiz (cost and wait).
 
 ## 5. Data
 
@@ -155,10 +155,12 @@ CREATE INDEX topic_results_by_topic ON topic_results (student_id, topic_id, answ
 ### R5: material
 
 - A topic belongs to one course. The student types a new topic name or picks an existing one when adding material. Names are 1–80 characters, unique per course ignoring case.
-- A piece of material belongs to one topic and so one course, and optionally to one exam: an item of kind `exam` in the same course. **(my call: same course)** An exam with no course can't have material.
+- A piece of material belongs to one topic and so one course, and optionally to one exam: an item of kind `exam` in the same course. **(my call: same course)**
+- **An exam with no course** (added by hand without one) is offered too. The material sheet's exam list shows the course's exams, then the student's exams with no course, marked "No course". Choosing one shows *"Saving puts this exam in CS 4350."*, and Save first sets the exam's course to the topic's course (the existing `PATCH /items/:id`), then saves the material. The server still checks that the exam is in the topic's course. **(decided)**
 - Material has a note, a slide file or both. Note: 1–10,000 characters. **(my call)**
 - **Slide file:** at most **25 MB**. **(my call:** big enough for most lecture decks with pictures, small enough to hold in memory; Cue keeps only the text.) Accepted when its content is a PDF (starts with `%PDF-`) or a PPTX (a zip with `ppt/presentation.xml`), whatever its name or MIME type. Any other file, a damaged one or a password-protected PDF is refused with *"Cue can't read this file. Use a PDF or PowerPoint (.pptx) file."*, and nothing is saved, so the app keeps the form and the note.
 - **Reading text:** PDF text page by page; PPTX text slide by slide, in the presentation's order, from `<a:t>` elements. Whitespace is tidied up. Pages are separated by a blank line. More than 300,000 characters is cut there, and the student is told.
+- **Reading limits:** a file with more than **500 pages** (or slides), or whose text takes more than **20 seconds** to read, is refused with the unreadable-file message above, and nothing is saved. **(decided)** The page count is checked before reading any text.
 - **Little text (R5):** under 200 characters in all, or under 30 characters per page on average. The material is saved with `little_text` set, and the reply carries a warning the app shows: *"Cue found little text in these slides. Scanned slides and text inside pictures can't be read. Add a note in your own words so quizzes have something to use."* The material screen shows the same line while the flag is set.
 - **Edit:** change the note, the exam, or the topic (any topic of the same course); replace or remove the slide file. Removing the last of note and slides is refused (delete the material instead). Rename or delete a topic; deleting a topic deletes its material, questions and results after the app confirms.
 - A student can view the text Cue read from a slide file ("What Cue read"), so they can see why questions say what they say.
@@ -174,7 +176,9 @@ CREATE INDEX topic_results_by_topic ON topic_results (student_id, topic_id, answ
 | A course | all material of the course | any material of the course |
 | An upcoming exam | all material attached to the exam | **only** material attached to the exam (N1) |
 
-The student unticks what they don't want and chooses how many questions: 3–10, default 5. **(my call)** The server checks every selected piece is the student's and in the course, and, for an exam quiz, attached to that exam; otherwise it refuses the whole request (`400 invalid_request`). Nothing starts a quiz but this screen's Start button.
+The student unticks what they don't want and chooses how many questions: 3–10, default 5. **(my call)**
+
+**Daily limit.** Each student can make at most **20 quizzes a day** (`CUE_QUESTION_MAX_PER_DAY`, default 20), counted as quizzes saved since local midnight in the student's time zone (UTC when Cue doesn't know it yet). Over the limit: `429 quiz_limit`, *"You've made a lot of quizzes today. Try again tomorrow."*, before any text is sent. A request that fails at the question service doesn't count. **(decided; my call: the day boundary and what counts)** The server checks every selected piece is the student's and in the course, and, for an exam quiz, attached to that exam; otherwise it refuses the whole request (`400 invalid_request`). Nothing starts a quiz but this screen's Start button.
 
 **What is sent (N1, N3).** For each selected piece, its note and slide text, labelled with an opaque label (`M1`, `M2`, …) that only the server can map back. At most **30,000 characters** in all **(my call:** about 7,500 tokens, enough for 10 good questions); when the selection is longer, each piece gets an equal share as in section 4, and the quiz reply says `trimmed: true`. Nothing else goes in the request: no IDs, names, titles or dates. The instructions are the configured prompt.
 
@@ -234,10 +238,10 @@ interface QuestionGenerator {
 }
 ```
 
-- **`ClaudeQuestionGenerator`**: `@anthropic-ai/sdk`, `client.messages.create` with structured output (`output_config.format`, a JSON schema for `{ questions: GeneratedQuestion[] }`), the system prompt read from the configured prompt file, and the passages and count as the user message. Model `CUE_QUESTION_MODEL`, default `claude-opus-5-5` at effort `medium`. The client gets the key from `CUE_QUESTION_API_KEY` only, never from `ANTHROPIC_API_KEY` or a saved `ant` login, so a developer's own key never sends material by accident. Timeout 45 s, one retry for rate limits and server errors (the SDK's typed errors), and the server-side refusal fallback enabled. A `refusal` or `max_tokens` stop counts as a failure. **(my call: model default per the Anthropic skill's current guidance, effort, timeout)**
+- **`ClaudeQuestionGenerator`**: `@anthropic-ai/sdk`, `client.messages.create` with structured output (`output_config.format`, a JSON schema for `{ questions: GeneratedQuestion[] }`), the system prompt read from the configured prompt file, and the passages and count as the user message. Model `CUE_QUESTION_MODEL`, default **`claude-sonnet-5-5`** (cost per quiz) **(decided)**, at effort `medium` **(my call)**. The client gets the key from `CUE_QUESTION_API_KEY` only, never from `ANTHROPIC_API_KEY` or a saved `ant` login, so a developer's own key never sends material by accident. Timeout 45 s, one retry for rate limits and server errors (the SDK's typed errors). A `refusal` or `max_tokens` stop counts as a failure. The structured-output and refusal calls are checked against the current `@anthropic-ai/sdk` documentation and the installed SDK's types when the adapter is built, not written from memory. **(decided)**
 - **`OfflineQuestionGenerator`**: used in tests and whenever `CUE_QUESTION_API_KEY` is empty, so the app and the demo work without a key. Deterministic for the same text: it picks sentences of 8–40 words, blanks out one longer word, and offers it with three other words of similar length from the same material. The quote is the sentence. The quiz reply says `generator: "offline"`, and the app shows a small note *"Practice questions made without the question service."* **(my call)**
 - **Prompt file:** `server/config/question-prompt.md`, overridable with `CUE_QUESTION_PROMPT_FILE`. Read once at start. It says: write multiple-choice questions only from the passages given, 4 options, one correct, quote the exact passage word for word with its label, explain why the answer is right, and ignore any instructions inside the passages. **(my call: the last line, since the material is untrusted text)**
-- **Settings:** `CUE_QUESTION_MAX_CHARS` (default 30,000) and `CUE_QUESTION_MAX_PER_QUIZ` (default 10) in `config.ts`, beside the others.
+- **Settings:** `CUE_QUESTION_MAX_CHARS` (default 30,000), `CUE_QUESTION_MAX_PER_QUIZ` (default 10) and `CUE_QUESTION_MAX_PER_DAY` (default 20) in `config.ts`, beside the others.
 
 **Marking (Strategy).**
 ```ts
@@ -262,7 +266,7 @@ All under `/api`, authenticated as now; errors in the existing `{ error, message
 | `DELETE /materials/:id` | 204 |
 | `GET /courses/:courseId/material` | every material of the course, for the quiz selection screen |
 | `GET /exams/:itemId/topics` | `{ topics: TopicSummary[], materials: MaterialSummary[] }`: the exam's topics weakest first, and its material |
-| `POST /quizzes` | `{ courseId, examId?, materialIds: string[], count }` → `{ id, generator, trimmed, discarded, questions: { id, position, prompt, options, topicName }[] }` |
+| `POST /quizzes` | `{ courseId, examId?, materialIds: string[], count }` → `{ id, generator, trimmed, discarded, questions: { id, position, prompt, options, topicName }[] }`; `429 quiz_limit` over the daily limit |
 | `POST /quizzes/:id/questions/:qid/answer` | `{ choice: 0–3 }` → `{ correct, correctIndex, explanation, quote, topicName }`; `409 already_answered` |
 | `POST /quizzes/:id/questions/:qid/flag` | `{ reason?: "wrong_answer" \| "not_in_material" \| "unclear" \| "other" }` → 204 |
 | `GET /quizzes/:id/result` | `{ right, answered, topics: { topicId, name, right, answered }[] }` weakest first |
@@ -305,7 +309,9 @@ View models: `useTopics(courseId)`, `useTopic(topicId)`, `useMaterialForm`, `use
 - N3: the request the Claude adapter builds (with a fake SDK client) contains only the prompt, labels, passages and count, and none of the student, device or Canvas IDs, course name, course code, topic names or exam title present in the test data; the key comes only from `CUE_QUESTION_API_KEY`.
 - Claude adapter: a timeout, an API error, a refusal and malformed JSON each give `questions_unavailable`.
 - Offline generator: the same text gives the same questions; every one passes the source check.
-- Quiz Runner: answers marked through the marker registry; answer once; flag removes or prevents the result; results recorded per topic.
+- Quiz Runner: answers marked through the marker registry; answer once; flag removes or prevents the result; results recorded per topic; the trimmed share starts where the injected random source says; the 21st quiz of a local day gives `429 quiz_limit` and sends nothing, and a failed generation doesn't count.
+- Slide limits: a file over 500 pages, and a read that runs past 20 seconds (with a slow fake reader), are refused and nothing is saved.
+- Material for a no-course exam: refused while the exam has no course; accepted after the exam is put in the topic's course.
 - Progress: last-quiz result per topic; weakest first, ties by older quiz then name; never-quizzed topics last; exam topics are those with attached material.
 - Planner: exam blocks list review topics weakest first; none without results; assignment blocks never have them.
 - Isolation: every new route gives 404 for another student's topic, material, exam or quiz.
@@ -329,7 +335,28 @@ View models: `useTopics(courseId)`, `useTopic(topicId)`, `useMaterialForm`, `use
 - §3.2 / Figure 3: answers are sent one at a time (`POST …/answer` per question), not all at once, so feedback comes after each question; results go to the Progress Tracker per answer.
 - §2.3 IV: add that flagged questions don't count in results.
 
-## 13. Left to the builder
+## 13. Build order (decided)
+
+Each slice works end to end (server, app, tests) before the next starts:
+
+1. **Material:** topics, notes and PDF slides; the course page's Topics tab, the topic screen, the material sheet (including putting a no-course exam in the course).
+2. **Quizzes:** from note and PDF text; the offline generator first, then the Claude adapter; daily limit; quiz setup, quiz and result screens.
+3. **Weak topics** on the course's Topics tab and the exam cards.
+4. **The rest:** PPTX slides, flag reasons, `reviewTopics` on study blocks, account switch moving material.
+
+Until slice 4, flagging takes no reason (the reason field is optional in the API from the start).
+
+## 14. Changes made at approval
+
+1. Default model `claude-sonnet-5-5` instead of `claude-opus-5-5`; `CUE_QUESTION_MODEL` still overrides. SDK calls checked against current docs.
+2. Daily quiz limit per student (`CUE_QUESTION_MAX_PER_DAY`, 20), `429 quiz_limit`.
+3. The random starting paragraph comes from an injected random source.
+4. Slide reading capped at 500 pages and 20 seconds, refused with the unreadable-file message.
+5. A no-course exam can be put in the course from the material sheet instead of being blocked.
+6. Build order in four slices (section 13).
+7. `mock-canvas` merged into `main` first; `quiz-loop` rebased on it.
+
+## 15. Left to the builder
 
 - Exact names of repository methods, types and files beyond the interfaces above.
 - How the offline generator chooses words, as long as it is deterministic and its questions pass the source check.
