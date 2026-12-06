@@ -49,6 +49,17 @@ cd server && npm test
 cd ../app && npm test
 ```
 
+## Mock Canvas (optional)
+
+To work on Cue without installing Canvas (no Docker, almost no disk), run the mock Canvas. It serves the demo data in `seed/local-canvas-seed.yml` and only the parts of Canvas that Cue uses:
+
+```bash
+cd server
+npm run mock-canvas         # prints the lines for server/.env
+```
+
+Put the four lines it prints into `server/.env` and restart the server. **Log in with Canvas** then lists the demo students: tap one. To try the token form instead, leave the `CUE_CANVAS_*` lines out and use a student's first name in lowercase (`maya`, `liam`, ...) as the token. The address in `CUE_CANVAS_URL` changes when you change Wi-Fi, and dates count from the day the mock starts. Before a release, test once against a real Canvas.
+
 ## Local Canvas (optional)
 
 To try Cue without a school's Canvas, run Canvas in Docker on a Mac:
