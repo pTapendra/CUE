@@ -151,3 +151,59 @@ export interface ItemInput {
   endsAt?: string | null;
   studyMinutes?: number;
 }
+
+/** A topic as the course page lists it. `lastResult` comes from quizzes. */
+export interface TopicSummary {
+  id: string;
+  name: string;
+  materialCount: number;
+  lastResult: { right: number; answered: number; quizAt: string } | null;
+}
+
+export interface Topic {
+  id: string;
+  courseId: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A piece of study material: a note, the text of a slide file, or both. The server keeps no files. */
+export interface Material {
+  id: string;
+  topicId: string;
+  note: string | null;
+  slideName: string | null;
+  slidePages: number | null;
+  /** Cue found little text in the slides (R5's warning applies). */
+  littleText: boolean;
+  examId: string | null;
+  examTitle: string | null;
+  updatedAt: string;
+}
+
+export interface MaterialDetail extends Material {
+  /** The text Cue read from the slides. */
+  slideText: string | null;
+}
+
+export interface MaterialSaved {
+  material: Material;
+  warning: string | null;
+}
+
+/** A slide file the student picked on the phone, sent from where it is. */
+export interface SlidePick {
+  uri: string;
+  name: string;
+  mimeType: string;
+  size: number | null;
+}
+
+/** What the material sheet saves. `slides`: a new file, `null` to remove the slides, left out to keep them. */
+export interface MaterialInput {
+  topic: { topicId: string } | { courseId: string; topicName: string };
+  note: string;
+  examId: string | null;
+  slides?: SlidePick | null;
+}

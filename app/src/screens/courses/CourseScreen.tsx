@@ -15,16 +15,20 @@ import {
   ProfileButton,
   SegmentedControl,
   Tag,
+  useToast,
 } from '../../ui/kit';
 import { space, type, useTokens } from '../../ui/tokens';
 import { courseDetail, type ExamPlan } from '../../viewmodels/courses';
+import { examChoices, materialCountLabel } from '../../viewmodels/topics';
+import { useTopics } from '../../viewmodels/useTopics';
 import { useItemActions } from '../../viewmodels/useItemActions';
 import { useOverview } from '../../viewmodels/useOverview';
 import { whenLabel } from '../../viewmodels/today';
 import { ItemSheet } from '../sheets/ItemSheet';
+import { MaterialSheet } from '../sheets/MaterialSheet';
 import { ProgressBar } from './ProgressBar';
 
-type Tab = 'exams' | 'work';
+type Tab = 'exams' | 'work' | 'topics';
 
 /** A course: its exams with their study plans, and its assignments and events. */
 export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
@@ -33,6 +37,9 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
   const actions = useItemActions(reload);
   const [tab, setTab] = useState<Tab>('exams');
   const [editing, setEditing] = useState<Item | null>(null);
+  const [adding, setAdding] = useState(false);
+  const topics = useTopics(route.params.courseId);
+  const toast = useToast();
   const now = new Date();
 
   const course = courses.find((c) => c.id === route.params.courseId);
@@ -87,6 +94,7 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
               options={[
                 { value: 'exams', label: 'Exams' },
                 { value: 'work', label: 'Work' },
+                { value: 'topics', label: 'Topics' },
               ]}
               value={tab}
               onChange={setTab}
@@ -129,6 +137,25 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                   </View>
                 ))}
               </>
+            ) : tab === 'topics' ? (
+              <>
+                {topics.error ? <ErrorBanner message={topics.error} onRetry={topics.reload} /> : null}
+                {topics.topics === null ? (
+                  topics.error ? null : <ActivityIndicator style={styles.spinner} color={colors.accent} />
+                ) : topics.topics.length === 0 ? (
+                  <Text style={[type.body, { color: colors.text2 }]}>No topics yet.</Text>
+                ) : (
+                  topics.topics.map((t) => (
+                    <ListRow
+                      key={t.id}
+                      title={t.name}
+                      meta={materialCountLabel(t.materialCount)}
+                      onPress={() => navigation.navigate('Topic', { topicId: t.id, courseId: route.params.courseId })}
+                    />
+                  ))
+                )}
+                <Button title="Add material" variant="secondary" onPress={() => setAdding(true)} />
+              </>
             ) : detail.work.length === 0 ? (
               <Text style={[type.body, { color: colors.text2 }]}>No assignments or events in this course.</Text>
             ) : (
@@ -156,6 +183,21 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
           </>
         )}
       </ScrollView>
+
+      {adding && course && overview ? (
+        <MaterialSheet
+          course={course}
+          topics={topics.topics ?? []}
+          exams={examChoices([...overview.items, ...overview.undated], course.id, now)}
+          material={null}
+          onSaved={(warning) => {
+            if (warning) toast.show(warning);
+            topics.reload();
+            reload();
+          }}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
 
       {editing !== null ? (
         <ItemSheet

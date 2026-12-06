@@ -7,6 +7,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CourseScreen } from '../screens/courses/CourseScreen';
 import { CoursesScreen } from '../screens/courses/CoursesScreen';
+import { TopicScreen } from '../screens/courses/TopicScreen';
 import { TokenConnectScreen } from '../screens/connect/TokenConnectScreen';
 import { ReviewScreen } from '../screens/review/ReviewScreen';
 import { ScheduleScreen } from '../screens/schedule/ScheduleScreen';
@@ -63,6 +64,7 @@ export function RootNavigator({ initialRouteName, startup }: { initialRouteName:
           <Stack.Screen name="Welcome" component={WelcomeScreen} />
           <Stack.Screen name="Tabs" component={TabsNavigator} />
           <Stack.Screen name="Course" component={CourseRoute} />
+          <Stack.Screen name="Topic" component={TopicRoute} />
           <Stack.Screen name="StudyTimes" component={StudyTimesRoute} />
           <Stack.Screen name="WhatCueKeeps" component={WhatCueKeepsRoute} />
           <Stack.Group screenOptions={{ presentation: 'fullScreenModal' }}>
@@ -123,6 +125,14 @@ function CourseRoute(props: RootScreenProps<'Course'>) {
   return (
     <Page>
       <CourseScreen {...props} />
+    </Page>
+  );
+}
+
+function TopicRoute(props: RootScreenProps<'Topic'>) {
+  return (
+    <Page>
+      <TopicScreen {...props} />
     </Page>
   );
 }

@@ -1,4 +1,7 @@
-import type { ChangedItem, Course, Item, PlannerSettings, ProposedItem, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
+import type { ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
+
+export type FakeTopic = { id: string; courseId: string; name: string };
+export type FakeMaterial = Material & { slideText: string | null };
 
 type Handler = (body: any, url: URL) => { status: number; body?: unknown };
 
@@ -50,8 +53,102 @@ export function fakeServer() {
       removed: [] as RemovedItem[],
       skipped: [] as ProposedItem[],
     },
+    topics: [] as FakeTopic[],
+    materials: [] as FakeMaterial[],
+    /** How an uploaded slide file reads: its name and pages, whether it has little text, or a refusal. */
+    upload: { name: 'slides.pdf', pages: 3, littleText: false, text: 'Slide text', refuse: null as { status: number; error: string; message: string } | null },
     calls: [] as { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[],
   };
+
+  const LITTLE =
+    "Cue found little text in these slides. Scanned slides and text inside pictures can't be read. Add a note in your own words so quizzes have something to use.";
+  const notFound = { status: 404, body: { error: 'not_found', message: 'nope' } };
+
+  function summary(m: FakeMaterial): Material {
+    const rest: Material & { slideText?: string | null } = { ...m };
+    delete rest.slideText;
+    return { ...rest, examTitle: m.examId ? (state.items.find((i) => i.id === m.examId)?.title ?? null) : null };
+  }
+
+  /** Topics and material, as the real server answers them (only what the app uses). */
+  function materialRoute(method: string, path: string, body: any): { status: number; body?: unknown } | null {
+    let m: RegExpExecArray | null;
+    if ((m = /^\/api\/courses\/([^/]+)\/topics$/.exec(path))) {
+      const courseId = m[1]!;
+      if (method === 'GET') {
+        const topics = state.topics
+          .filter((t) => t.courseId === courseId)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((t) => ({ id: t.id, name: t.name, materialCount: state.materials.filter((x) => x.topicId === t.id).length, lastResult: null }));
+        return { status: 200, body: { topics } };
+      }
+      if (state.topics.some((t) => t.courseId === courseId && t.name.toLowerCase() === body.name.toLowerCase())) {
+        return { status: 409, body: { error: 'topic_exists', message: 'exists' } };
+      }
+      const topic = { id: `topic-${nextId++}`, courseId, name: body.name };
+      state.topics.push(topic);
+      return { status: 201, body: { ...topic, createdAt: 'x', updatedAt: 'x' } };
+    }
+    if ((m = /^\/api\/courses\/([^/]+)\/material$/.exec(path))) {
+      const ids = state.topics.filter((t) => t.courseId === m![1]).map((t) => t.id);
+      return { status: 200, body: { materials: state.materials.filter((x) => ids.includes(x.topicId)).map(summary) } };
+    }
+    if ((m = /^\/api\/topics\/([^/]+)$/.exec(path))) {
+      const topic = state.topics.find((t) => t.id === m![1]);
+      if (!topic) return notFound;
+      if (method === 'GET') {
+        return { status: 200, body: { topic: { ...topic, createdAt: 'x', updatedAt: 'x' }, materials: state.materials.filter((x) => x.topicId === topic.id).map(summary) } };
+      }
+      if (method === 'PATCH') {
+        topic.name = body.name;
+        return { status: 200, body: { ...topic, createdAt: 'x', updatedAt: 'x' } };
+      }
+      state.topics.splice(state.topics.indexOf(topic), 1);
+      state.materials = state.materials.filter((x) => x.topicId !== topic.id);
+      return { status: 204 };
+    }
+    if (path === '/api/materials' || /^\/api\/materials\/[^/]+$/.test(path)) {
+      const id = path.split('/')[3];
+      const saved = id ? state.materials.find((x) => x.id === id) : undefined;
+      if (id && !saved) return notFound;
+      if (method === 'GET') return { status: 200, body: saved };
+      if (method === 'DELETE') {
+        state.materials.splice(state.materials.indexOf(saved!), 1);
+        return { status: 204 };
+      }
+      const file = body.slides !== undefined;
+      if (file && state.upload.refuse) {
+        return { status: state.upload.refuse.status, body: { error: state.upload.refuse.error, message: state.upload.refuse.message } };
+      }
+      let topicId: string = body.topicId ?? saved?.topicId;
+      if (!topicId) {
+        const found = state.topics.find((t) => t.courseId === body.courseId && t.name.toLowerCase() === body.topicName.toLowerCase());
+        const topic = found ?? { id: `topic-${nextId++}`, courseId: body.courseId, name: body.topicName };
+        if (!found) state.topics.push(topic);
+        topicId = topic.id;
+      }
+      const slides = file
+        ? { slideName: state.upload.name, slidePages: state.upload.pages, littleText: state.upload.littleText, slideText: state.upload.text }
+        : body.removeSlides
+          ? { slideName: null, slidePages: null, littleText: false, slideText: null }
+          : saved
+            ? { slideName: saved.slideName, slidePages: saved.slidePages, littleText: saved.littleText, slideText: saved.slideText }
+            : { slideName: null, slidePages: null, littleText: false, slideText: null };
+      const material: FakeMaterial = {
+        id: saved?.id ?? `material-${nextId++}`,
+        topicId,
+        note: body.note?.trim() ? body.note.trim() : null,
+        examId: body.examId || null,
+        examTitle: null,
+        updatedAt: 'x',
+        ...slides,
+      };
+      if (saved) state.materials[state.materials.indexOf(saved)] = material;
+      else state.materials.push(material);
+      return { status: saved ? 200 : 201, body: { material: summary(material), warning: file && slides.littleText ? LITTLE : null } };
+    }
+    return null;
+  }
 
   /** The `deviceToken` a login or token connect replies with when it switches the phone's account. */
   function switchReply() {
@@ -196,7 +293,12 @@ export function fakeServer() {
   const fetchImpl = (async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
     const method = init.method ?? 'GET';
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    const body =
+      init.body instanceof FormData
+        ? Object.fromEntries((init.body as unknown as { entries(): Iterable<[string, unknown]> }).entries())
+        : init.body
+          ? JSON.parse(String(init.body))
+          : undefined;
     const auth = (init.headers as Record<string, string> | undefined)?.Authorization ?? null;
     state.calls.push({ method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, auth });
 
@@ -204,8 +306,11 @@ export function fakeServer() {
     const block = /^\/api\/blocks\/([^/]+)\/(accept|reject|move)$/.exec(url.pathname);
     const patch = /^\/api\/items\/([^/]+)$/.exec(url.pathname);
     let result: { status: number; body?: unknown };
+    let material: ReturnType<typeof materialRoute> = null;
     if (switched && auth !== null && auth !== `Bearer ${state.switchToken}`) {
       result = { status: 401, body: { error: 'unauthorized', message: 'x' } };
+    } else if ((material = materialRoute(method, url.pathname, body))) {
+      result = material;
     } else if (method === 'POST' && block) {
       const found = state.blocks.find((k) => k.id === block[1]);
       if (!found) {

@@ -20,6 +20,7 @@ export type RootStackParamList = {
   Welcome: undefined;
   Tabs: NavigatorScreenParams<TabParamList>;
   Course: { courseId: string };
+  Topic: { topicId: string; courseId: string };
   /** A modal. */
   Settings: undefined;
   StudyTimes: undefined;
