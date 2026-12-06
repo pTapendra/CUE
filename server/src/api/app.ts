@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import multer from "multer";
 import { z } from "zod";
 import { AccountNotLinkedError, type AccountService, type CurrentDevice } from "../accounts/AccountService.js";
 import { CanvasLoginRefusedError } from "../canvas/CanvasLogin.js";
@@ -12,6 +13,7 @@ import {
   type CanvasReaderService,
 } from "../canvasReader/CanvasReaderService.js";
 import { InvalidMaterialError, TopicExistsError, type MaterialService } from "../materials/MaterialService.js";
+import { MAX_SLIDE_BYTES, UnreadableFileError } from "../materials/slides.js";
 import { isValidTimeZone } from "../planner/time.js";
 import type { PlannerService } from "../planner/PlannerService.js";
 import { BlockMoveError, InvalidItemError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
@@ -94,6 +96,7 @@ const schemas = {
   // Lengths are checked by the Material Store, which gives the student the reason.
   newMaterial: z
     .object({
+      removeSlides: z.never().optional(),
       topicId: z.string().uuid().optional(),
       courseId: z.string().uuid().optional(),
       topicName: z.string().max(200).optional(),
@@ -107,10 +110,24 @@ const schemas = {
     topicId: z.string().uuid().optional(),
     note: z.string().max(20_000).nullable().optional(),
     examId: z.string().uuid().nullable().optional(),
+    removeSlides: z.union([z.literal("1"), z.literal(true)]).optional(),
   }),
 };
 
 type Authed = Request & CurrentDevice;
+
+/** A slide file in a multipart request, held in memory and never written to disk: only its text is kept. */
+const slideUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_SLIDE_BYTES, files: 1, fields: 10, fieldSize: 64 * 1024 },
+}).single("slides");
+
+/** Multipart fields are strings: an empty note or exam means "none". JSON bodies pass through. */
+function formFields(body: unknown): Record<string, unknown> {
+  const fields = { ...((body ?? {}) as Record<string, unknown>) };
+  for (const key of ["note", "examId"]) if (fields[key] === "") fields[key] = null;
+  return fields;
+}
 
 export function createApp(s: Services) {
   const app = express();
@@ -295,20 +312,22 @@ export function createApp(s: Services) {
     res.status(204).end();
   });
 
-  api.post("/materials", (req, res) => {
-    const body = schemas.newMaterial.parse(req.body);
+  api.post("/materials", slideUpload, async (req, res) => {
+    const body = schemas.newMaterial.parse(formFields(req.body));
     const topic = body.topicId !== undefined ? { topicId: body.topicId } : { courseId: body.courseId!, topicName: body.topicName! };
-    res.status(201).json(
-      s.materials.addMaterial(sid(req), { topic, note: body.note ?? null, examId: body.examId ?? null, slides: null }),
-    );
+    const slides = req.file ? await s.materials.readSlideFile(req.file.originalname, req.file.buffer) : null;
+    res.status(201).json(s.materials.addMaterial(sid(req), { topic, note: body.note ?? null, examId: body.examId ?? null, slides }));
   });
 
   api.get("/materials/:id", (req, res) => {
     res.json(s.materials.getMaterial(sid(req), String(req.params.id)));
   });
 
-  api.patch("/materials/:id", (req, res) => {
-    res.json(s.materials.updateMaterial(sid(req), String(req.params.id), schemas.editMaterial.parse(req.body)));
+  api.patch("/materials/:id", slideUpload, async (req, res) => {
+    const { removeSlides, ...changes } = schemas.editMaterial.parse(formFields(req.body));
+    if (req.file && removeSlides) throw new InvalidMaterialError("Send a new slide file or removeSlides, not both");
+    const slides = req.file ? await s.materials.readSlideFile(req.file.originalname, req.file.buffer) : removeSlides ? null : undefined;
+    res.json(s.materials.updateMaterial(sid(req), String(req.params.id), { ...changes, ...(slides !== undefined ? { slides } : {}) }));
   });
 
   api.delete("/materials/:id", (req, res) => {
@@ -330,6 +349,11 @@ export function createApp(s: Services) {
 function describe(err: unknown): [number, string, string] {
   if (err instanceof z.ZodError) return [400, "invalid_request", err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")];
   if (err instanceof SyntaxError) return [400, "invalid_json", "Request body is not valid JSON"];
+  if (err instanceof multer.MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") return [413, "file_too_large", "This file is too large. Cue reads slide files up to 25 MB."];
+    return [400, "invalid_request", "Send one slide file, in the field named slides"];
+  }
+  if (err instanceof UnreadableFileError) return [400, "unreadable_file", err.message];
   if (err instanceof InvalidItemError) return [400, "invalid_request", err.message];
   if (err instanceof NotFoundError) return [404, "not_found", err.message];
   if (err instanceof InvalidMaterialError) return [400, "invalid_request", err.message];

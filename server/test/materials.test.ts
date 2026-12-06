@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { NOW, setup, type Student } from "./helpers.js";
+import { makePdf } from "./pdfFixture.js";
+
+const LITTLE_TEXT =
+  "Cue found little text in these slides. Scanned slides and text inside pictures can't be read. Add a note in your own words so quizzes have something to use.";
+const lecture = () =>
+  makePdf([
+    "Week 3: Design patterns\nThe Observer pattern lets a subject notify every listener when its state changes.",
+    "The Strategy pattern puts each algorithm behind one interface, so the caller can swap it at run time.\nThe Adapter pattern wraps an outside service so the rest of the system never depends on it directly.",
+  ]);
 
 const DAY = 24 * 60 * 60 * 1000;
 const at = (days: number) => new Date(NOW.getTime() + days * DAY).toISOString();
@@ -170,5 +179,100 @@ describe("topics and notes", () => {
     await s.del("/api/account").expect(204);
     expect(db.prepare("SELECT COUNT(*) AS n FROM topics").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM materials").get()).toEqual({ n: 0 });
+  });
+
+  describe("slide files", () => {
+    it("saves the text of a PDF with a note, and shows the text Cue read", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const res = await s
+        .upload("post", "/api/materials", { courseId: c, topicName: "Patterns", note: "Read before the midterm" }, { bytes: lecture(), name: "Week 3.pdf" })
+        .expect(201);
+      expect(res.body.warning).toBeNull();
+      expect(res.body.material).toMatchObject({ note: "Read before the midterm", slideName: "Week 3.pdf", slidePages: 2, littleText: false });
+      expect(res.body.material).not.toHaveProperty("slideText");
+      const detail = (await s.get(`/api/materials/${res.body.material.id}`).expect(200)).body;
+      expect(detail.slideText).toContain("The Observer pattern lets a subject notify every listener");
+      expect(detail.slideText).toContain("\n\nThe Strategy pattern");
+    });
+
+    it("keeps only the file's own name", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const res = await s.upload("post", "/api/materials", { courseId: c, topicName: "Patterns" }, { bytes: lecture(), name: "../../etc/Week 3.pdf" }).expect(201);
+      expect(res.body.material.slideName).toBe("Week 3.pdf");
+    });
+
+    it("saves slides with little text, and warns", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const res = await s.upload("post", "/api/materials", { courseId: c, topicName: "Scans" }, { bytes: makePdf(["", "", "Fig. 1"]), name: "scan.pdf" }).expect(201);
+      expect(res.body.warning).toBe(LITTLE_TEXT);
+      expect(res.body.material).toMatchObject({ littleText: true, slidePages: 3 });
+      expect((await s.get(`/api/topics/${res.body.material.topicId}`).expect(200)).body.materials[0].littleText).toBe(true);
+    });
+
+    it("refuses a file it can't read and saves nothing", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const res = await s
+        .upload("post", "/api/materials", { courseId: c, topicName: "Notes", note: "Keep me" }, { bytes: Buffer.from("plain text"), name: "slides.pdf" })
+        .expect(400);
+      expect(res.body).toEqual({ error: "unreadable_file", message: "Cue can't read this file. Use a PDF or PowerPoint (.pptx) file." });
+      expect((await s.get(`/api/courses/${c}/topics`).expect(200)).body.topics).toEqual([]);
+      await s.upload("post", "/api/materials", { courseId: c, topicName: "Notes" }, { bytes: makePdf(["x"], { encrypt: true }), name: "locked.pdf" }).expect(400);
+    });
+
+    it("refuses a file over 25 MB", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const big = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(25 * 1024 * 1024 + 1)]);
+      const res = await s.upload("post", "/api/materials", { courseId: c, topicName: "Big" }, { bytes: big, name: "big.pdf" }).expect(413);
+      expect(res.body).toEqual({ error: "file_too_large", message: "This file is too large. Cue reads slide files up to 25 MB." });
+    });
+
+    it("warns when the text was cut", async () => {
+      const { newStudent } = setup({ slideReader: async () => ({ text: "Plenty of text. ".repeat(100), pages: 10, cut: true }) });
+      const s = await newStudent();
+      const c = await course(s);
+      const res = await s.upload("post", "/api/materials", { courseId: c, topicName: "Long" }, { bytes: lecture(), name: "long.pdf" }).expect(201);
+      expect(res.body.warning).toBe("These slides have more text than Cue keeps, so Cue kept the first part.");
+    });
+
+    it("replaces and removes slides, and treats empty form fields as none", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const midterm = await item(s, "Midterm", "exam", c);
+      const first = (
+        await s.upload("post", "/api/materials", { courseId: c, topicName: "Patterns", note: "My note", examId: midterm }, { bytes: lecture(), name: "a.pdf" }).expect(201)
+      ).body.material;
+
+      const replaced = (await s.upload("patch", `/api/materials/${first.id}`, {}, { bytes: makePdf(["", ""]), name: "b.pdf" }).expect(200)).body;
+      expect(replaced.material).toMatchObject({ slideName: "b.pdf", littleText: true, note: "My note", examId: midterm });
+      expect(replaced.warning).toBe(LITTLE_TEXT);
+
+      const cleared = (await s.upload("patch", `/api/materials/${first.id}`, { removeSlides: "1", examId: "" }).expect(200)).body;
+      expect(cleared.material).toMatchObject({ slideName: null, slidePages: null, littleText: false, examId: null, note: "My note" });
+      expect(cleared.warning).toBeNull();
+      expect((await s.get(`/api/materials/${first.id}`).expect(200)).body.slideText).toBeNull();
+
+      // With no slides left, the note can't be removed too.
+      await s.upload("patch", `/api/materials/${first.id}`, { note: "" }).expect(400);
+      await s.upload("patch", `/api/materials/${first.id}`, { removeSlides: "1" }, { bytes: lecture(), name: "c.pdf" }).expect(400);
+    });
+
+    it("lets slides stand alone, and a note go when slides stay", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const m = (await s.upload("post", "/api/materials", { courseId: c, topicName: "Patterns", note: "temp" }, { bytes: lecture(), name: "a.pdf" }).expect(201)).body.material;
+      expect((await s.upload("patch", `/api/materials/${m.id}`, { note: "" }).expect(200)).body.material).toMatchObject({ note: null, slideName: "a.pdf" });
+    });
   });
 });

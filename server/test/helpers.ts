@@ -10,6 +10,7 @@ import { CanvasReaderService } from "../src/canvasReader/CanvasReaderService.js"
 import { openDb } from "../src/db.js";
 import { MaterialRepository } from "../src/materials/MaterialRepository.js";
 import { MaterialService } from "../src/materials/MaterialService.js";
+import type { SlideReader } from "../src/materials/slides.js";
 import { PLANNER_DEFAULTS } from "../src/planner/config.js";
 import { PlannerRepository } from "../src/planner/PlannerRepository.js";
 import { PlannerService } from "../src/planner/PlannerService.js";
@@ -36,7 +37,7 @@ export function fakeCanvas() {
 }
 
 /** A test server whose clock starts at NOW; `setClock` moves it. */
-export function setup(opts: { login?: boolean } = {}) {
+export function setup(opts: { login?: boolean; slideReader?: SlideReader } = {}) {
   let clock = NOW;
   const now = () => clock;
   const db = openDb(":memory:");
@@ -65,7 +66,7 @@ export function setup(opts: { login?: boolean } = {}) {
     },
     { secretKey, accounts, now, login: opts.login === false ? null : login },
   );
-  const materials = new MaterialService(new MaterialRepository(db), schedule, { now });
+  const materials = new MaterialService(new MaterialRepository(db), schedule, { now, slideReader: opts.slideReader });
   const app = createApp({ accounts, canvasReader, schedule, planner, materials });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
@@ -85,6 +86,12 @@ export function setup(opts: { login?: boolean } = {}) {
       put: (path: string, body: object) => request(app).put(path).set(auth()).send(body),
       patch: (path: string, body: object) => request(app).patch(path).set(auth()).send(body),
       del: (path: string) => request(app).delete(path).set(auth()),
+      /** A multipart request: text fields, and optionally a slide file in the field `slides`. */
+      upload: (method: "post" | "patch", path: string, fields: Record<string, string>, file?: { bytes: Buffer; name: string }) => {
+        let req = request(app)[method](path).set(auth());
+        for (const [k, v] of Object.entries(fields)) req = req.field(k, v);
+        return file ? req.attach("slides", file.bytes, file.name) : req;
+      },
     };
   }
 

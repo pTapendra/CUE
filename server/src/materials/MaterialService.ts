@@ -1,5 +1,6 @@
 import { NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 import type { MaterialRepository, SlideColumns, StoredMaterial } from "./MaterialRepository.js";
+import { readSlides, readWithinLimits, SLIDE_LIMITS, type SlideLimits, type SlideReader } from "./slides.js";
 import {
   NOTE_MAX,
   TOPIC_NAME_MAX,
@@ -61,7 +62,12 @@ export interface MaterialChanges {
 
 export interface MaterialOptions {
   now?: () => Date;
+  /** Reads a slide file's text; tests replace it to check the time limit. */
+  slideReader?: SlideReader;
+  slideLimits?: SlideLimits;
 }
+
+const SLIDE_NAME_MAX = 200;
 
 /**
  * Material Store (R5): a student's topics in a course and the material under them, a note, slide text or
@@ -69,6 +75,8 @@ export interface MaterialOptions {
  */
 export class MaterialService {
   private readonly now: () => Date;
+  private readonly slideReader: SlideReader;
+  private readonly slideLimits: SlideLimits;
 
   constructor(
     private readonly repo: MaterialRepository,
@@ -76,6 +84,17 @@ export class MaterialService {
     opts: MaterialOptions = {},
   ) {
     this.now = opts.now ?? (() => new Date());
+    this.slideReader = opts.slideReader ?? readSlides;
+    this.slideLimits = opts.slideLimits ?? SLIDE_LIMITS;
+  }
+
+  /**
+   * Reads the text of an uploaded slide file. Only the text, the file's name and its page count are kept;
+   * the file itself is not. Throws `UnreadableFileError` for a file Cue can't read within the limits.
+   */
+  async readSlideFile(fileName: string, bytes: Uint8Array): Promise<SlideFile> {
+    const { text, pages, cut } = await readWithinLimits(this.slideReader, bytes, this.slideLimits);
+    return { name: slideName(fileName), text, pages, cut };
   }
 
   // --- Topics ---
@@ -218,6 +237,12 @@ export class MaterialService {
   private stamp(): string {
     return this.now().toISOString();
   }
+}
+
+/** The file's own name without any folder, as the student will see it. */
+function slideName(raw: string): string {
+  const base = raw.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f]/g, "").trim();
+  return (base || "Slides").slice(0, SLIDE_NAME_MAX);
 }
 
 function topicName(raw: string): string {
