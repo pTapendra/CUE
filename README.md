@@ -117,6 +117,22 @@ The Canvas mobile app cannot create tokens, but the Canvas website can, includin
 
 On a computer the same page is **Account → Settings → Approved Integrations → New Access Token**. You can delete the token in Canvas at any time. Some schools turn off token creation for students; if Canvas shows no **New Access Token** button, use **Cancel** and add dates by hand.
 
+## A mock Canvas for development
+
+To work on Cue without installing Canvas (no Docker, almost no disk), run the mock Canvas. It is one Node file with no dependencies. It serves the same demo data as the local Canvas below, from `seed/local-canvas-seed.yml`, and only the parts of Canvas that Cue uses: the login page, the token requests, and the reads for courses, assignments and calendar events.
+
+```bash
+cd server
+npm run mock-canvas         # prints the lines for server/.env
+```
+
+Put the four lines it prints into `server/.env` (`CUE_CANVAS_URL`, `CUE_CANVAS_CLIENT_ID`, `CUE_CANVAS_CLIENT_SECRET`, `CUE_ALLOW_INSECURE_CANVAS=1`) and restart Cue's server. On the phone, **Log in with Canvas** then shows the demo students: tap one to log in. To try the token form instead, leave the `CUE_CANVAS_*` lines out, connect with the mock's address, and use a student's first name in lowercase as the token (`maya`, `liam`, ...).
+
+- `CUE_CANVAS_URL` is this computer's network address, so the phone can open the login page. It changes when you change Wi-Fi; the mock prints the current one each time it starts.
+- Dates count from the day the mock starts. Restart it to move them to today.
+- `MOCK_CANVAS_PORT` (default 4000) changes the port, and `MOCK_CANVAS_TOKEN_SECONDS` (default 3600) shortens the token lifetime to test renewal.
+- It is not a full Canvas. Before releasing, test once against a real Canvas.
+
 ## A local Canvas for testing and demos
 
 To test or demo Cue without a school's Canvas, run your own Canvas on a Mac in Docker:

@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+// A small fake Canvas for developing and testing Cue without installing the
+// real Canvas (which needs Docker and about 60 GB). No dependencies: Node 22+
+// and the Ruby that ships with macOS (only to read the seed YAML).
+//
+//   node scripts/mock-canvas.mjs            # http://<this Mac's address>:4000
+//
+// It serves the same demo data as the local Canvas, from
+// seed/local-canvas-seed.yml, and only what Cue uses:
+//
+//   GET    /login/oauth2/auth          login page: pick a demo student
+//   POST   /login/oauth2/token         exchange a code, or renew
+//   DELETE /login/oauth2/token         revoke
+//   GET    /api/v1/users/self
+//   GET    /api/v1/courses
+//   GET    /api/v1/courses/:id/assignments
+//   GET    /api/v1/calendar_events
+//
+// Dates count from the day this starts (like running the seed). Restart it to
+// move them to today. State (codes, revoked tokens) lives in memory only.
+//
+// Settings (environment variables):
+//   MOCK_CANVAS_PORT           default 4000
+//   MOCK_CANVAS_CLIENT_ID      default cue-mock
+//   MOCK_CANVAS_CLIENT_SECRET  default cue-mock-secret
+//   MOCK_CANVAS_TOKEN_SECONDS  default 3600; make it small to test renewal
+
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PORT = Number(process.env.MOCK_CANVAS_PORT ?? 4000);
+const CLIENT_ID = process.env.MOCK_CANVAS_CLIENT_ID ?? "cue-mock";
+const CLIENT_SECRET = process.env.MOCK_CANVAS_CLIENT_SECRET ?? "cue-mock-secret";
+const TOKEN_SECONDS = Number(process.env.MOCK_CANVAS_TOKEN_SECONDS ?? 3600);
+const OOB = "urn:ietf:wg:oauth:2.0:oob";
+const SEED_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "seed", "local-canvas-seed.yml");
+
+// --- demo data ---------------------------------------------------------------
+
+function readSeed(file) {
+  try {
+    const json = execFileSync("ruby", ["-ryaml", "-rjson", "-e", "print JSON.generate(YAML.load_file(ARGV[0]))", file], {
+      encoding: "utf8",
+    });
+    return JSON.parse(json);
+  } catch (err) {
+    console.error(`Could not read ${file} (needs ruby, which macOS includes): ${err.message}`);
+    process.exit(1);
+  }
+}
+
+/** Local time, `days` from `start`, at hh:mm. */
+function dayAt(start, days, hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + days, h, m).toISOString();
+}
+
+function buildData(seed, start) {
+  const courses = seed.courses.map((c, ci) => {
+    const id = 101 + ci;
+    const assignments = c.assignments.map((a, ai) => ({
+      id: id * 1000 + ai + 1,
+      name: a.title,
+      due_at: a.due_day == null ? null : dayAt(start, a.due_day, "23:59"),
+      points_possible: a.points,
+      submission_types: [a.submission],
+      course_id: id,
+    }));
+    if (c.quiz) {
+      assignments.push({
+        id: id * 1000 + 900,
+        name: c.quiz.title,
+        due_at: c.quiz.due_day == null ? null : dayAt(start, c.quiz.due_day, "23:59"),
+        points_possible: (c.quiz.questions?.length ?? 0) * (seed.quiz_question_points ?? 1),
+        submission_types: ["online_quiz"],
+        course_id: id,
+      });
+    }
+    const events = (c.events ?? []).map((e, ei) => ({
+      id: id * 1000 + 500 + ei,
+      title: e.title,
+      context_code: `course_${id}`,
+      all_day: e.all_day === true,
+      start_at: e.all_day ? dayAt(start, e.day, "00:00") : dayAt(start, e.day, e.from),
+      end_at: e.all_day ? dayAt(start, e.day, "00:00") : dayAt(start, e.day, e.to),
+    }));
+    assignments.sort((a, b) => (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
+    return { id, name: c.name, course_code: c.code, assignments, events };
+  });
+  const students = seed.students.map((s, si) => ({
+    id: 1 + si,
+    name: s.name,
+    // Personal access token for "connect with a token": the first name in lowercase.
+    personalToken: s.name.split(" ")[0].toLowerCase(),
+    courseIds: courses.filter((c) => s.courses.includes(c.course_code)).map((c) => c.id),
+  }));
+  return { courses, students };
+}
+
+const data = buildData(readSeed(SEED_FILE), new Date());
+
+// --- tokens ------------------------------------------------------------------
+// Tokens carry the student ID, so they keep working if this restarts; expiry
+// and revocation are remembered only while it runs.
+
+const codes = new Map(); // code -> { studentId, expires }
+const accessExpiry = new Map(); // access token -> ms
+const revokedGrants = new Set();
+const rand = () => randomBytes(12).toString("hex");
+
+function issue(studentId, grant = rand()) {
+  const access = `mock-access.${studentId}.${grant}.${rand()}`;
+  accessExpiry.set(access, Date.now() + TOKEN_SECONDS * 1000);
+  return { access, refresh: `mock-refresh.${studentId}.${grant}` };
+}
+
+/** The student a bearer token belongs to, or null. */
+function studentForToken(token) {
+  if (!token) return null;
+  const personal = data.students.find((s) => s.personalToken === token);
+  if (personal) return personal;
+  const m = /^mock-access\.(\d+)\.([0-9a-f]+)\.[0-9a-f]+$/.exec(token);
+  if (!m || revokedGrants.has(m[2])) return null;
+  const expires = accessExpiry.get(token);
+  if (expires !== undefined && expires < Date.now()) return null;
+  return data.students.find((s) => s.id === Number(m[1])) ?? null;
+}
+
+// --- HTTP --------------------------------------------------------------------
+
+function send(res, status, body, headers = {}) {
+  const isHtml = typeof body === "string";
+  res.writeHead(status, {
+    "Content-Type": isHtml ? "text/html; charset=utf-8" : "application/json",
+    ...headers,
+  });
+  res.end(isHtml ? body : JSON.stringify(body));
+}
+
+const unauthorized = (res) =>
+  send(res, 401, { errors: [{ message: "Invalid access token." }] }, { "WWW-Authenticate": 'Bearer realm="canvas-lms"' });
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => resolve(body));
+  });
+}
+
+/** Sends one page of `rows`, with a Link: rel="next" header like Canvas. */
+function sendPage(req, res, url, rows) {
+  const perPage = Math.min(Math.max(Number(url.searchParams.get("per_page")) || 10, 1), 100);
+  const page = Math.max(Number(url.searchParams.get("page")) || 1, 1);
+  const headers = {};
+  if (page * perPage < rows.length) {
+    const next = new URL(url.pathname + url.search, `http://${req.headers.host}`);
+    next.searchParams.set("page", String(page + 1));
+    headers.Link = `<${next}>; rel="next"`;
+  }
+  send(res, 200, rows.slice((page - 1) * perPage, page * perPage), headers);
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function loginPage(url) {
+  const state = url.searchParams.get("state") ?? "";
+  const link = (params) => `/login/oauth2/auth?${new URLSearchParams({ ...params, state })}`;
+  const rows = data.students
+    .map((s) => {
+      const courses = s.courseIds.map((id) => data.courses.find((c) => c.id === id).course_code).join(", ");
+      return `<a class="student" href="${esc(link({ mock_login: s.id }))}"><b>${esc(s.name)}</b><span>${esc(courses)}</span></a>`;
+    })
+    .join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mock Canvas login</title><style>
+body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:24px 16px;background:#f5f5f5;color:#222}
+h1{font-size:22px;margin:0 0 4px}p{color:#666;margin:0 0 20px}
+.student{display:block;background:#fff;border-radius:10px;padding:14px 16px;margin-bottom:10px;text-decoration:none;color:inherit;box-shadow:0 1px 2px #0002}
+.student span{display:block;color:#666;font-size:14px;margin-top:2px}
+.deny{display:block;text-align:center;margin-top:16px;color:#b00}
+</style></head><body><h1>Mock Canvas</h1><p>Log in to Cue as a demo student.</p>${rows}
+<a class="deny" href="${esc(link({ error: "access_denied" }))}">Cancel</a></body></html>`;
+}
+
+function handleAuthorize(req, res, url) {
+  const q = url.searchParams;
+  // The out-of-band return page: Cue's login screen reads the code from this address.
+  if (q.has("code") || q.has("error")) {
+    return send(res, 200, "<!doctype html><title>Done</title><p>You can return to Cue.</p>");
+  }
+  const chosen = q.get("mock_login");
+  if (chosen) {
+    const code = rand();
+    codes.set(code, { studentId: Number(chosen), expires: Date.now() + 10 * 60 * 1000 });
+    return send(res, 302, "", { Location: `/login/oauth2/auth?${new URLSearchParams({ code, state: q.get("state") ?? "" })}` });
+  }
+  if (q.get("client_id") !== CLIENT_ID) return send(res, 400, "<p>Unknown client_id. Check CUE_CANVAS_CLIENT_ID.</p>");
+  if (q.get("redirect_uri") !== OOB) return send(res, 400, "<p>redirect_uri must be the out-of-band address.</p>");
+  return send(res, 200, loginPage(url));
+}
+
+async function handleToken(req, res) {
+  if (req.method === "DELETE") {
+    const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+    const m = /^mock-access\.\d+\.([0-9a-f]+)\./.exec(token);
+    if (!m || !studentForToken(token)) return unauthorized(res);
+    revokedGrants.add(m[1]);
+    return send(res, 200, {});
+  }
+  const form = new URLSearchParams(await readBody(req));
+  if (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET) {
+    return send(res, 401, { error: "invalid_client" });
+  }
+  const grantType = form.get("grant_type");
+  if (grantType === "authorization_code") {
+    const entry = codes.get(form.get("code") ?? "");
+    codes.delete(form.get("code") ?? "");
+    if (!entry || entry.expires < Date.now()) return send(res, 400, { error: "invalid_grant" });
+    const student = data.students.find((s) => s.id === entry.studentId);
+    const { access, refresh } = issue(student.id);
+    return send(res, 200, {
+      access_token: access,
+      token_type: "Bearer",
+      refresh_token: refresh,
+      expires_in: TOKEN_SECONDS,
+      user: { id: student.id, name: student.name },
+    });
+  }
+  if (grantType === "refresh_token") {
+    const m = /^mock-refresh\.(\d+)\.([0-9a-f]+)$/.exec(form.get("refresh_token") ?? "");
+    if (!m || revokedGrants.has(m[2])) return send(res, 400, { error: "invalid_grant" });
+    const student = data.students.find((s) => s.id === Number(m[1]));
+    if (!student) return send(res, 400, { error: "invalid_grant" });
+    const { access } = issue(student.id, m[2]);
+    return send(res, 200, { access_token: access, token_type: "Bearer", expires_in: TOKEN_SECONDS, user: { id: student.id, name: student.name } });
+  }
+  return send(res, 400, { error: "unsupported_grant_type" });
+}
+
+function handleApi(req, res, url) {
+  const student = studentForToken((req.headers.authorization ?? "").replace(/^Bearer /, ""));
+  if (!student) return unauthorized(res);
+  const path = url.pathname.replace(/\/+$/, "");
+  const myCourses = data.courses.filter((c) => student.courseIds.includes(c.id));
+
+  if (path === "/api/v1/users/self") return send(res, 200, { id: student.id, name: student.name });
+  if (path === "/api/v1/courses") {
+    return sendPage(req, res, url, myCourses.map(({ id, name, course_code }) => ({ id, name, course_code, workflow_state: "available" })));
+  }
+  const assignments = /^\/api\/v1\/courses\/(\d+)\/assignments$/.exec(path);
+  if (assignments) {
+    const course = myCourses.find((c) => c.id === Number(assignments[1]));
+    if (!course) return send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
+    return sendPage(req, res, url, course.assignments);
+  }
+  if (path === "/api/v1/calendar_events") {
+    const contexts = url.searchParams.getAll("context_codes[]");
+    const from = Date.parse(url.searchParams.get("start_date") ?? "") || -Infinity;
+    const to = Date.parse(url.searchParams.get("end_date") ?? "") || Infinity;
+    const rows = myCourses
+      .filter((c) => contexts.includes(`course_${c.id}`))
+      .flatMap((c) => c.events)
+      .filter((e) => Date.parse(e.start_at) >= from && Date.parse(e.start_at) <= to);
+    return sendPage(req, res, url, rows);
+  }
+  return send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  console.log(`${req.method} ${url.pathname}`);
+  try {
+    if (url.pathname === "/login/oauth2/auth" && req.method === "GET") return handleAuthorize(req, res, url);
+    if (url.pathname === "/login/oauth2/token" && (req.method === "POST" || req.method === "DELETE")) return await handleToken(req, res);
+    if (url.pathname.startsWith("/api/v1/") && req.method === "GET") return handleApi(req, res, url);
+    if (url.pathname === "/") return send(res, 200, "<!doctype html><title>Mock Canvas</title><p>Mock Canvas is running.</p>");
+    send(res, 404, { errors: [{ message: "Not found" }] });
+  } catch (err) {
+    console.error(err);
+    send(res, 500, { errors: [{ message: "Mock Canvas error" }] });
+  }
+});
+
+server.listen(PORT, "0.0.0.0", () => {
+  const addresses = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && i.family === "IPv4" && !i.internal)
+    .map((i) => i.address);
+  const address = addresses[0] ?? "localhost";
+  console.log(`Mock Canvas on http://${address}:${PORT} (dates count from today)\n`);
+  console.log("For Log in with Canvas, put these in server/.env and restart Cue's server:");
+  console.log(`  CUE_CANVAS_URL=http://${address}:${PORT}`);
+  console.log(`  CUE_CANVAS_CLIENT_ID=${CLIENT_ID}`);
+  console.log(`  CUE_CANVAS_CLIENT_SECRET=${CLIENT_SECRET}`);
+  console.log("  CUE_ALLOW_INSECURE_CANVAS=1\n");
+  console.log("To connect with a token instead, use the address above and a student's first name as the token:");
+  console.log(`  ${data.students.map((s) => `${s.personalToken} (${s.name})`).join(", ")}\n`);
+});
