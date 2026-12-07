@@ -1,7 +1,7 @@
 # Start reminders and follow-ups (design)
 
 Date: 2026-12-07
-Status: draft for approval
+Status: **approved** 2026-12-07 (every (my call) item accepted as written; see section 15)
 Requirements: R4 (start reminders and follow-up), N2 (at most 4 notifications a day, none in quiet hours)
 Builds on: *Cue Architecture and Design* (P2, repo root PDF), the Planner (`2026-11-17-planner-design.md`) and the current code on `quiz-loop`.
 
@@ -372,3 +372,16 @@ Each slice works end to end and passes tests, typecheck and lint before the next
 - The exact name of the "last notification response" API in the installed `expo-notifications`, from its types.
 - What `zonedTimeToUtc` does with gap and repeated local times, with tests pinning the behaviour §7.2 asks for.
 - How Today's header fits the inbox button next to the existing buttons, in the existing style.
+
+## 15. Changes made at approval
+
+None. Approved on 2026-12-07:
+- start reminders before follow-ups under the limit
+- a start reminder pushed past its block's end by quiet hours goes to the inbox only, and nothing moves to another day
+- saved reminder rows, so the day's count is right
+- the off switch stops notifications only
+- Postponed and Not started only set the status, and Done removes later reminders
+- follow-ups stay in the inbox 7 days at most
+- the lock screen shows the title and times only, with no course
+- the phone holds a 14-day window, re-synced on open and on every change
+- the permission explainer shows once, on the first accept
