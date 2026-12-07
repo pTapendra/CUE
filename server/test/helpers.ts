@@ -14,6 +14,8 @@ import type { SlideReader } from "../src/materials/slides.js";
 import { PLANNER_DEFAULTS } from "../src/planner/config.js";
 import { PlannerRepository } from "../src/planner/PlannerRepository.js";
 import { PlannerService } from "../src/planner/PlannerService.js";
+import { ProgressRepository } from "../src/progress/ProgressRepository.js";
+import { ProgressService } from "../src/progress/ProgressService.js";
 import { OfflineQuestionGenerator } from "../src/quiz/OfflineQuestionGenerator.js";
 import type { QuestionGenerator } from "../src/quiz/QuestionGenerator.js";
 import { QuizRepository } from "../src/quiz/QuizRepository.js";
@@ -74,7 +76,8 @@ export function setup(
   );
   const materials = new MaterialService(new MaterialRepository(db), schedule, { now, slideReader: opts.slideReader });
   const generator = opts.generator ?? new OfflineQuestionGenerator();
-  const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, {
+  const progress = new ProgressService(new ProgressRepository(db));
+  const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, progress, {
     now,
     random: () => 0,
     timeZoneOf: (id) => planner.getSettings(id).timeZone,
@@ -113,7 +116,7 @@ export function setup(
     clock = d;
   };
 
-  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, newStudent, setClock };
+  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, progress, newStudent, setClock };
 }
 
 export type Student = Awaited<ReturnType<ReturnType<typeof setup>["newStudent"]>>;

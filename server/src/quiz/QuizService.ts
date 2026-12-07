@@ -1,5 +1,6 @@
 import type { MaterialService } from "../materials/MaterialService.js";
 import { localDateOf, zonedTimeToUtc } from "../planner/time.js";
+import type { ProgressService } from "../progress/ProgressService.js";
 import { NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 import { checkQuestions, shuffleOptions } from "./checkQuestions.js";
 import { MarkerRegistry } from "./markers.js";
@@ -108,6 +109,7 @@ export class QuizService {
     private readonly materials: MaterialService,
     private readonly schedule: ScheduleService,
     private readonly generator: QuestionGenerator,
+    private readonly progress: ProgressService,
     opts: QuizOptions = {},
   ) {
     this.now = opts.now ?? (() => new Date());
@@ -165,7 +167,10 @@ export class QuizService {
     const q = this.findQuestion(studentId, quizId, questionId);
     if (q.answeredAt !== null) throw new AlreadyAnsweredError();
     const { correct } = this.markers.mark(q, { choice });
-    if (!this.repo.answer(studentId, q.id, choice, this.now().toISOString())) throw new AlreadyAnsweredError();
+    const answeredAt = this.now().toISOString();
+    if (!this.repo.answer(studentId, q.id, choice, answeredAt)) throw new AlreadyAnsweredError();
+    // A flagged question's answer doesn't count (R6).
+    if (q.flaggedAt === null) this.progress.record(studentId, { questionId: q.id, topicId: q.topicId, quizId, correct, answeredAt });
     return { correct, correctIndex: q.correctIndex, explanation: q.explanation, quote: q.quote, topicName: this.topicName(studentId, q) };
   }
 
@@ -173,6 +178,7 @@ export class QuizService {
   flag(studentId: string, quizId: string, questionId: string, reason: FlagReason | null): void {
     const q = this.findQuestion(studentId, quizId, questionId);
     this.repo.flag(studentId, q.id, reason, this.now().toISOString());
+    this.progress.removeResult(studentId, q.id);
   }
 
   /** The score and each topic's share, weakest first, counting answered questions that aren't flagged. */

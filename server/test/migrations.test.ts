@@ -57,7 +57,7 @@ CREATE INDEX IF NOT EXISTS items_by_due ON items (student_id, due_at);
 `;
 
 /** The version of a database made by the current code. */
-const LATEST = 6;
+const LATEST = 7;
 
 describe("migrations", () => {
   it("upgrades a database created before the Planner and keeps its rows", () => {
@@ -76,7 +76,7 @@ describe("migrations", () => {
 
   it("adds the Material Store's tables to a database at version 4, keeping its rows", () => {
     const db = openDb(":memory:");
-    db.exec("DROP TABLE quiz_questions; DROP TABLE quizzes; DROP TABLE materials; DROP TABLE topics;");
+    db.exec("DROP TABLE topic_results; DROP TABLE quiz_questions; DROP TABLE quizzes; DROP TABLE materials; DROP TABLE topics;");
     db.pragma("user_version = 4");
     const sid = new AccountRepository(db).create().studentId;
     const course = new ScheduleRepository(db).createManualCourse(sid, "Math", null);
@@ -93,9 +93,9 @@ describe("migrations", () => {
     ).toThrow(/CHECK/);
   });
 
-  it("adds the quiz tables to a database at version 5, keeping its material", () => {
+  it("adds the quiz and result tables to a database at version 5, keeping its material", () => {
     const db = openDb(":memory:");
-    db.exec("DROP TABLE quiz_questions; DROP TABLE quizzes;");
+    db.exec("DROP TABLE topic_results; DROP TABLE quiz_questions; DROP TABLE quizzes;");
     db.pragma("user_version = 5");
     const sid = new AccountRepository(db).create().studentId;
     const course = new ScheduleRepository(db).createManualCourse(sid, "Math", null);
@@ -105,7 +105,7 @@ describe("migrations", () => {
     migrate(db);
 
     expect(db.pragma("user_version", { simple: true })).toBe(LATEST);
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('quizzes', 'quiz_questions')").all()).toHaveLength(2);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('quizzes', 'quiz_questions', 'topic_results')").all()).toHaveLength(3);
     expect(db.prepare("SELECT note FROM materials").get()).toEqual({ note: "A note" });
   });
 
@@ -148,7 +148,7 @@ describe("migrations", () => {
     db.exec(ORIGINAL_SCHEMA);
     migrate(db); // build the schema at version 2 first, then rewind students to the old shape
     db.pragma("foreign_keys = OFF");
-    db.exec(`DROP TABLE devices; DROP TABLE canvas_skipped; DROP TABLE quiz_questions; DROP TABLE quizzes; DROP TABLE materials; DROP TABLE topics;
+    db.exec(`DROP TABLE devices; DROP TABLE canvas_skipped; DROP TABLE topic_results; DROP TABLE quiz_questions; DROP TABLE quizzes; DROP TABLE materials; DROP TABLE topics;
       CREATE TABLE students_old (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
       DROP TABLE students; ALTER TABLE students_old RENAME TO students;`);
     db.pragma("foreign_keys = ON");

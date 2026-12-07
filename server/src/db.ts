@@ -172,6 +172,17 @@ const MIGRATIONS: string[] = [
     UNIQUE (quiz_id, position)
   );
   `,
+  `
+  CREATE TABLE topic_results (
+    question_id TEXT PRIMARY KEY,
+    student_id  TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    topic_id    TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    quiz_id     TEXT NOT NULL,
+    correct     INTEGER NOT NULL,
+    answered_at TEXT NOT NULL
+  );
+  CREATE INDEX topic_results_by_topic ON topic_results (student_id, topic_id, answered_at);
+  `,
 ];
 
 /**

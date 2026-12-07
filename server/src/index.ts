@@ -12,6 +12,8 @@ import { openDb } from "./db.js";
 import { PLANNER_DEFAULTS } from "./planner/config.js";
 import { PlannerRepository } from "./planner/PlannerRepository.js";
 import { PlannerService } from "./planner/PlannerService.js";
+import { ProgressRepository } from "./progress/ProgressRepository.js";
+import { ProgressService } from "./progress/ProgressService.js";
 import { OfflineQuestionGenerator } from "./quiz/OfflineQuestionGenerator.js";
 import { QuizRepository } from "./quiz/QuizRepository.js";
 import { QuizService } from "./quiz/QuizService.js";
@@ -49,7 +51,8 @@ const canvasReader = new CanvasReaderService(
 
 const materials = new MaterialService(new MaterialRepository(db), schedule);
 
-const quizzes = new QuizService(new QuizRepository(db), materials, schedule, new OfflineQuestionGenerator(), {
+const progress = new ProgressService(new ProgressRepository(db));
+const quizzes = new QuizService(new QuizRepository(db), materials, schedule, new OfflineQuestionGenerator(), progress, {
   timeZoneOf: (id) => planner.getSettings(id).timeZone,
   maxChars: config.questions.maxChars,
   maxPerDay: config.questions.maxPerDay,
