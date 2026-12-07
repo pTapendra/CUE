@@ -198,6 +198,8 @@ export interface SlidePick {
   name: string;
   mimeType: string;
   size: number | null;
+  /** Reads the file's bytes. Expo's fetch sends a file part only through this; it can't send one by `uri`. */
+  bytes?: () => Promise<Uint8Array>;
 }
 
 /** What the material sheet saves. `slides`: a new file, `null` to remove the slides, left out to keep them. */

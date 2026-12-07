@@ -103,7 +103,8 @@ describe('Topics on the course page', () => {
     const { root, server } = await openTopics((s) => {
       s.state.upload = { ...s.state.upload, name: 'Week 3.pdf', littleText: true };
     });
-    (pickSlides as jest.Mock).mockResolvedValue(pdf);
+    const bytes = jest.fn(async () => new Uint8Array([37, 80, 68, 70]));
+    (pickSlides as jest.Mock).mockResolvedValue({ ...pdf, bytes });
     await press(root, 'Add material');
     await type(root, 'e.g. Design patterns', 'Scans');
     await press(root, 'Choose file');
@@ -111,7 +112,7 @@ describe('Topics on the course page', () => {
     await press(root, 'Save');
     await flush();
 
-    expect(append).toHaveBeenCalledWith('slides', { uri: pdf.uri, name: 'Week 3.pdf', type: 'application/pdf' });
+    expect(append).toHaveBeenCalledWith('slides', { uri: pdf.uri, name: 'Week 3.pdf', type: 'application/pdf', bytes });
     expect(posts(server, '/api/materials')[0]!.body.slides).toBeDefined();
     expect(texts(root)).toContain(LITTLE_TEXT);
   });

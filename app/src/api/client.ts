@@ -287,8 +287,9 @@ export class ApiClient {
     form.append('note', input.note);
     form.append('examId', input.examId ?? '');
     if (input.slides) {
-      // React Native sends this shape as the file at `uri`.
-      form.append('slides', { uri: input.slides.uri, name: input.slides.name, type: input.slides.mimeType } as unknown as Blob);
+      // Expo's fetch reads the file through `bytes`; React Native's own fetch would send the file at `uri`.
+      const { uri, name, mimeType: type, bytes } = input.slides;
+      form.append('slides', (bytes ? { uri, name, type, bytes } : { uri, name, type }) as unknown as Blob);
     } else if (input.slides === null && id) {
       form.append('removeSlides', '1');
     }
