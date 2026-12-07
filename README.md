@@ -42,6 +42,29 @@ url:GET|/api/v1/courses/:course_id/modules/:module_id/items
 
 The last four are for **Import from Canvas**. A student who connected before they were added connects again to use it.
 
+## Question service
+
+Quizzes need questions. Without an API key, the server makes simple practice questions offline from the student's material, so the app and the demo work with no account anywhere. With a key, questions come from Claude. When the server starts, it prints which one it uses: `Quiz questions from claude-sonnet-5-5` or `Quiz questions made offline (CUE_QUESTION_API_KEY is not set)`.
+
+To turn on Claude questions:
+
+1. Create an API key in the Anthropic Console (console.anthropic.com → API keys).
+2. Put it in `server/.env` as `CUE_QUESTION_API_KEY=...` and restart the server.
+3. Check the start-up line says `Quiz questions from ...`, then take a quiz in the app.
+
+Only `CUE_QUESTION_API_KEY` is read. `ANTHROPIC_API_KEY` and any Anthropic login on the computer are ignored, so a developer's own key never sends student material by accident. A quiz sends only the text of the material the student selected, never file names, course names or anything about the student.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `CUE_QUESTION_API_KEY` | not set (offline questions) | Anthropic API key. Set it to get questions from Claude. |
+| `CUE_QUESTION_MODEL` | `claude-sonnet-5-5` | The Claude model asked for questions. |
+| `CUE_QUESTION_PROMPT_FILE` | `server/config/question-prompt.md` | The instructions sent with the material. Edit the file, or point this at another, and restart. |
+| `CUE_QUESTION_MAX_CHARS` | `30000` | Most characters of material one quiz sends. Longer material is cut, and the app says so. |
+| `CUE_QUESTION_MAX_PER_QUIZ` | `10` | Most questions in one quiz (the app offers 3 up to this). Keep it at 3 or more. |
+| `CUE_QUESTION_MAX_PER_DAY` | `20` | Quizzes one student can start a day, counted from midnight in their time zone. |
+
+The number settings must be whole numbers of at least 1, or the server won't start. If Claude doesn't answer within 45 seconds, or the key is wrong, the student sees "Cue couldn't make a quiz just now. Try again." and nothing is counted against the daily limit.
+
 ## Run the app
 
 With the server running, in a second terminal:
