@@ -1,7 +1,7 @@
 # Study material, quizzes on request and weak topics (design)
 
 Date: 2026-12-05
-Status: approved 2026-12-06, with changes (folded in below and listed in section 14). Section 16 (Import from Canvas, slice a2) added 2026-12-06, waiting for review.
+Status: approved 2026-12-06, with changes (folded in below and listed in section 14). Section 16 (Import from Canvas, slice a2) added and approved 2026-12-06, to be built after slice (b); behaviour against a real Canvas is assumed to match the mock.
 Builds on: *Cue Architecture and Design* (repo root PDF, "the P2 design"), the P1 requirements R5–R7 and N1, N3, N4, and the current code on `main`.
 
 Marked **(decided)** = given in the requirements or the P2 design. Marked **(my call)** = a proposal in this document; check these while reading.
@@ -365,7 +365,7 @@ Until slice 4, flagging takes no reason (the reason field is optional in the API
 
 ## 16. Import from Canvas (slice a2)
 
-Added 2026-12-06, before slice (b). Status: **waiting for review**. Marked **(decided)** = from the request; **(my call)** = a proposal to check.
+Added 2026-12-06. Status: **approved**, built after slice (b). Marked **(decided)** = from the request; **(my call)** = a proposal to check.
 
 ### 16.1 What it does
 
@@ -452,7 +452,7 @@ url:GET|/api/v1/courses/:course_id/modules/:module_id/items
 - A topic's imported Canvas file IDs come from `importedCanvasFiles(studentId, topicId)`.
 - The Material Store never calls Canvas. The API layer composes the two services, as it does for other cross-subsystem replies. **(my call)**
 
-**Data: migration 6** (the quiz tables of slice b move to migrations 7 and 8):
+**Data: migration 8** (slice b's quiz and result tables are migrations 6 and 7):
 ```sql
 ALTER TABLE materials ADD COLUMN source TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'canvas'));
 ALTER TABLE materials ADD COLUMN canvas_file_id TEXT;      -- set only when source = 'canvas'
@@ -533,7 +533,7 @@ While listing: *"Looking in Canvas…"*. While importing: *"Adding 3 files…"*.
 - An imported file becomes material with `source: "canvas"`, its Canvas file ID and `updated_at`, and the extracted text only. A scanned-style PDF gets the little-text warning.
 - Partial import: one good file and one locked file give one material and one error.
 - Replacing an imported file with an upload sets `source` back to `upload` and clears the Canvas columns.
-- Migration 6 upgrades a version-5 database, keeping existing material as `upload`.
+- Migration 8 upgrades a version-7 database, keeping existing material as `upload`.
 - `CANVAS_SCOPES` and `scripts/local-canvas.sh` still match (the existing script test, now seven scopes).
 - **N3 with imported material:** the question service request contains none of the file names, module names, course name or Canvas IDs.
   - This test needs the Quiz Runner, so it's written in slice (b) task B1, with imported material in its fixture.
@@ -551,7 +551,7 @@ While listing: *"Looking in Canvas…"*. While importing: *"Adding 3 files…"*.
 ### 16.9 Build order inside (a2)
 
 1. **Server, Canvas:** adapter methods, `HttpCanvasClient` (with the token-only-to-Canvas download), fakes, `CanvasForbiddenError`, `CanvasReaderService` methods, scopes (server, `local-canvas.sh`, README).
-2. **Server, Material Store and API:** migration 6, `source` and Canvas columns, the list and import routes, `PATCH` with `canvasFileId`, tests.
+2. **Server, Material Store and API:** migration 8, `source` and Canvas columns, the list and import routes, `PATCH` with `canvasFileId`, tests.
 3. **Mock Canvas:** the five requests, sample PDFs, the storage listener, the hidden-Files course.
 4. **App:** the import list (a modal over the material sheet), selection, import, results, errors, What Cue keeps line, tests.
 
