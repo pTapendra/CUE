@@ -12,6 +12,8 @@ export const CANVAS_SCOPES = [
   "url:GET|/api/v1/courses/:course_id/files/:id",
   "url:GET|/api/v1/courses/:course_id/modules",
   "url:GET|/api/v1/courses/:course_id/modules/:module_id/items",
+  // Downloading a file with the token, for a Canvas that leaves the verifier out of file addresses.
+  "url:GET|/files/:file_id/download",
 ] as const;
 
 export interface CanvasLoginSettings {

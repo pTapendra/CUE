@@ -38,9 +38,10 @@ url:GET|/api/v1/courses/:course_id/files
 url:GET|/api/v1/courses/:course_id/files/:id
 url:GET|/api/v1/courses/:course_id/modules
 url:GET|/api/v1/courses/:course_id/modules/:module_id/items
+url:GET|/files/:file_id/download
 ```
 
-The last four are for **Import from Canvas**. A student who connected before they were added connects again to use it.
+The last five are for **Import from Canvas**. The last one lets Cue download a file with its token, which Canvas needs when it leaves the verifier out of file addresses; without it, every import fails as if the file were locked. A key without all of them can't be used to log in: Canvas refuses scopes the key doesn't have. A student who connected before they were added connects again to use it.
 
 ## Question service
 

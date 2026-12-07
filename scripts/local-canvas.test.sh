@@ -745,7 +745,7 @@ test_scopes_match_the_servers() {
   ts="$(sed -n '/CANVAS_SCOPES = \[/,/\] as const/p' "$HERE/../server/src/canvas/CanvasLogin.ts" |
     sed -n 's/^ *"\(url:[^"]*\)",$/\1/p' | sort)"
   script="$(printf '%s\n' $CUE_SCOPES | sort)"
-  assert_eq "seven scopes found" "7" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
+  assert_eq "eight scopes found" "8" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
   assert_eq "same scopes" "$ts" "$script"
 }
 
