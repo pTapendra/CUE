@@ -324,11 +324,18 @@ export class ApiClient {
     if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
     if (auth && this.token) headers.Authorization = `Bearer ${this.token}`;
 
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+      });
+    } catch (err) {
+      // The student only sees "Cannot reach the Cue server"; a developer sees why the request failed.
+      if (__DEV__ && process.env.NODE_ENV !== 'test') console.warn(`${method} ${path} failed:`, err);
+      throw err;
+    }
     if (res.status === 204) return undefined;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
