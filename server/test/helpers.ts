@@ -20,6 +20,8 @@ import { OfflineQuestionGenerator } from "../src/quiz/OfflineQuestionGenerator.j
 import type { QuestionGenerator } from "../src/quiz/QuestionGenerator.js";
 import { QuizRepository } from "../src/quiz/QuizRepository.js";
 import { QuizService, type QuizOptions } from "../src/quiz/QuizService.js";
+import { ReminderRepository } from "../src/reminders/ReminderRepository.js";
+import { ReminderService } from "../src/reminders/ReminderService.js";
 import { ScheduleRepository } from "../src/schedule/ScheduleRepository.js";
 import { ScheduleService } from "../src/schedule/ScheduleService.js";
 
@@ -61,6 +63,8 @@ export function setup(
   const progress = new ProgressService(new ProgressRepository(db));
   const planner = new PlannerService(new PlannerRepository(db), schedule, { now, progress });
   schedule.onChange((id) => planner.replan(id));
+  const reminders = new ReminderService(new ReminderRepository(db), schedule, { now, timeZoneOf: (id) => planner.getSettings(id).timeZone });
+  schedule.onSaved((id) => reminders.rebuild(id));
   const secretKey = randomBytes(32);
   const accounts = new AccountService(new AccountRepository(db), secretKey);
   const canvasReader = new CanvasReaderService(
@@ -84,7 +88,7 @@ export function setup(
     log: () => {},
     ...opts.quiz,
   });
-  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress });
+  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress, reminders });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
   async function newStudent() {
@@ -116,7 +120,7 @@ export function setup(
     clock = d;
   };
 
-  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, progress, newStudent, setClock };
+  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, progress, reminders, newStudent, setClock };
 }
 
 export type Student = Awaited<ReturnType<ReturnType<typeof setup>["newStudent"]>>;

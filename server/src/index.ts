@@ -17,6 +17,8 @@ import { ProgressService } from "./progress/ProgressService.js";
 import { chooseGenerator } from "./quiz/chooseGenerator.js";
 import { QuizRepository } from "./quiz/QuizRepository.js";
 import { QuizService } from "./quiz/QuizService.js";
+import { ReminderRepository } from "./reminders/ReminderRepository.js";
+import { ReminderService } from "./reminders/ReminderService.js";
 import { ScheduleRepository } from "./schedule/ScheduleRepository.js";
 import { ScheduleService } from "./schedule/ScheduleService.js";
 
@@ -37,6 +39,8 @@ const schedule = new ScheduleService(new ScheduleRepository(db), {
 const progress = new ProgressService(new ProgressRepository(db));
 const planner = new PlannerService(new PlannerRepository(db), schedule, { progress });
 schedule.onChange((id) => planner.replan(id));
+const reminders = new ReminderService(new ReminderRepository(db), schedule, { timeZoneOf: (id) => planner.getSettings(id).timeZone });
+schedule.onSaved((id) => reminders.rebuild(id));
 const accounts = new AccountService(new AccountRepository(db), config.secretKey);
 const canvasReader = new CanvasReaderService(
   new CanvasReaderRepository(db),
@@ -60,7 +64,7 @@ const quizzes = new QuizService(new QuizRepository(db), materials, schedule, gen
   maxPerDay: config.questions.maxPerDay,
 });
 
-const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
+const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress, reminders }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);

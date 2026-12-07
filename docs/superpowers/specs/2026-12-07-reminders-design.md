@@ -142,10 +142,8 @@ Rebuilding works out a delivery time for each future reminder, in this order:
 
 **Time zones and daylight saving.** Every local time is changed to UTC with the Planner's `zonedTimeToUtc(localDate, time, zone)`, never by adding hours.
 - "A day" is the local date. On the DST days it is 23 or 25 hours long.
-- If quiet hours end at a local time that doesn't exist that day (spring forward), they end at the first moment after the gap.
-- If quiet hours end at a time that happens twice (fall back), they end at the first one.
-
-The builder checks what `zonedTimeToUtc` does in both cases and adds tests. **(my call)**
+- If quiet hours end at a local time that doesn't exist that day (spring forward), they end an hour later by the clock: 02:30 becomes 03:30. This is what `zonedTimeToUtc` already does for study times, and tests pin it.
+- If quiet hours end at a time that happens twice (fall back), they end at the first one. **(my call)**
 
 **A changed time zone.** When the phone's time zone changes, the app already saves it to the Planner. That re-plans and so rebuilds reminders (§8.1) in the new zone.
 
@@ -239,7 +237,7 @@ All are under `/api` with the device token. Every query is scoped to the student
 
 - **`settings`:** `{ enabled, quietStart, quietEnd, maxPerDay: 4 }`
 - **`schedule`:** reminders to notify in the next 14 days, oldest first. Each is `{ id, kind, notifyAt, itemId, itemTitle, blockId, blockStartsAt, blockEndsAt, blockIndex, blockTotal }`. The list is empty when reminders are off.
-- **`inbox`:** the §7.4 list. Each entry has the same fields, plus `dueAt`, `held` (`null` | `"quiet"` | `"limit"` | `"off"`), `itemStatus`, `courseName` and `answered`.
+- **`inbox`:** the §7.4 list. Each entry has the same fields as a `schedule` entry, plus `dueAt`, `held` (`null` | `"quiet"` | `"limit"` | `"off"`), `itemStatus` and `courseName`. Every entry carries all of these fields, so the app reads one shape.
 
 ## 10. App
 
@@ -370,7 +368,6 @@ Each slice works end to end and passes tests, typecheck and lint before the next
 ## 14. Left to the builder
 
 - The exact name of the "last notification response" API in the installed `expo-notifications`, from its types.
-- What `zonedTimeToUtc` does with gap and repeated local times, with tests pinning the behaviour §7.2 asks for.
 - How Today's header fits the inbox button next to the existing buttons, in the existing style.
 
 ## 15. Changes made at approval

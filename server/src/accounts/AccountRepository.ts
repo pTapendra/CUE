@@ -70,6 +70,8 @@ export class AccountRepository {
     return this.transaction(() => {
       const args = { from: fromStudentId, to: toStudentId };
       const run = (sql: string, params: object = args) => this.db.prepare(sql).run(params);
+      // Reminders are rebuilt for the account the blocks move to; the old account's are dropped first.
+      run("DELETE FROM reminders WHERE student_id = @from");
       const all = <T>(sql: string, params: object = args) => this.db.prepare(sql).all(params) as T[];
 
       // Canvas courses and exams the student's own data hangs on: re-pointed, or moved when the other account lacks them.

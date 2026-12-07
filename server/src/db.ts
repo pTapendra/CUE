@@ -189,6 +189,35 @@ const MIGRATIONS: string[] = [
   ALTER TABLE materials ADD COLUMN canvas_updated_at TEXT;
   CREATE UNIQUE INDEX materials_canvas_file ON materials (topic_id, canvas_file_id) WHERE canvas_file_id IS NOT NULL;
   `,
+  // Reminder Service (R4, N2): the student's quiet hours, and each block's start reminder and follow-up.
+  `
+  CREATE TABLE reminder_settings (
+    student_id  TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    quiet_start INTEGER NOT NULL DEFAULT 1320,
+    quiet_end   INTEGER NOT NULL DEFAULT 480
+  );
+  CREATE TABLE reminders (
+    id              TEXT PRIMARY KEY,
+    student_id      TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    block_id        TEXT REFERENCES study_blocks(id) ON DELETE SET NULL,
+    item_id         TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK (kind IN ('start', 'follow_up')),
+    due_at          TEXT NOT NULL,
+    notify_at       TEXT,
+    held            TEXT CHECK (held IN ('quiet', 'limit', 'off')),
+    block_starts_at TEXT NOT NULL,
+    block_ends_at   TEXT NOT NULL,
+    block_index     INTEGER NOT NULL,
+    block_total     INTEGER NOT NULL,
+    answered_at     TEXT,
+    dismissed_at    TEXT,
+    cancelled_at    TEXT,
+    created_at      TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX reminders_live ON reminders (block_id, kind) WHERE cancelled_at IS NULL;
+  CREATE INDEX reminders_by_student ON reminders (student_id, due_at);
+  `,
 ];
 
 /**

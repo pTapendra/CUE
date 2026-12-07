@@ -1,3 +1,4 @@
+import { InvalidQuietHoursError, NotAFollowUpError, type ReminderService } from "../reminders/ReminderService.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -37,6 +38,7 @@ import type { PlannerService } from "../planner/PlannerService.js";
 import { BlockMoveError, InvalidItemError, NotCanvasCourseError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 
 export interface Services {
+  reminders: ReminderService;
   accounts: AccountService;
   canvasReader: CanvasReaderService;
   schedule: ScheduleService;
@@ -122,6 +124,7 @@ const schemas = {
     })
     .partial(),
   status: z.object({ status: z.enum(["not_started", "in_progress", "done", "postponed"]) }),
+  reminderSettings: z.object({ enabled: z.boolean(), quietStart: clock, quietEnd: clock }),
   topicName: z.object({ name: z.string().max(200) }),
   // Lengths are checked by the Material Store, which gives the student the reason.
   newMaterial: z
@@ -362,6 +365,25 @@ export function createApp(s: Services, opts: AppOptions = {}) {
     res.status(204).end();
   });
 
+  // --- Reminder Service (R4, N2) ---
+  api.get("/reminders", (req, res) => {
+    res.json(s.reminders.list(sid(req)));
+  });
+
+  api.put("/reminders/settings", (req, res) => {
+    res.json({ settings: s.reminders.saveSettings(sid(req), schemas.reminderSettings.parse(req.body)) });
+  });
+
+  api.post("/reminders/:id/answer", (req, res) => {
+    const { status } = schemas.status.parse(req.body);
+    res.json({ item: s.reminders.answer(sid(req), String(req.params.id), status) });
+  });
+
+  api.post("/reminders/:id/dismiss", (req, res) => {
+    s.reminders.dismiss(sid(req), String(req.params.id));
+    res.status(204).end();
+  });
+
   // --- Material Store (R5) ---
   // Topics come weakest first (R7): the Material Store lists them, the Progress Tracker orders them.
   api.get("/courses/:courseId/topics", (req, res) => {
@@ -528,6 +550,8 @@ function describe(err: unknown): [number, string, string] {
   if (err instanceof CanvasFileLockedError) return [409, "canvas_file_locked", "This file is locked in Canvas, so Cue can't read it."];
   if (err instanceof CanvasFileGoneError) return [404, "canvas_file_gone", err.message + "."];
   if (err instanceof InvalidItemError) return [400, "invalid_request", err.message];
+  if (err instanceof InvalidQuietHoursError) return [400, "invalid_quiet_hours", err.message];
+  if (err instanceof NotAFollowUpError) return [400, "not_a_follow_up", err.message];
   if (err instanceof NotFoundError) return [404, "not_found", err.message];
   if (err instanceof InvalidMaterialError) return [400, "invalid_request", err.message];
   if (err instanceof TopicExistsError) return [409, "topic_exists", err.message];
