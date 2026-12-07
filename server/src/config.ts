@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import type { CanvasLoginSettings } from "./canvas/CanvasLogin.js";
 
 export interface Config {
@@ -19,7 +20,15 @@ export interface QuestionSettings {
   maxPerQuiz: number;
   /** Quizzes a student may make in one day. */
   maxPerDay: number;
+  /** The Anthropic API key for questions from Claude; null makes practice questions offline. */
+  apiKey: string | null;
+  model: string;
+  /** The file with the instructions for the question service. */
+  promptFile: string;
 }
+
+export const DEFAULT_QUESTION_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_PROMPT_FILE = fileURLToPath(new URL("../config/question-prompt.md", import.meta.url));
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let secretKey: Buffer;
@@ -45,6 +54,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxChars: positiveInt(env, "CUE_QUESTION_MAX_CHARS", 30_000),
       maxPerQuiz: positiveInt(env, "CUE_QUESTION_MAX_PER_QUIZ", 10),
       maxPerDay: positiveInt(env, "CUE_QUESTION_MAX_PER_DAY", 20),
+      // Only this variable: ANTHROPIC_API_KEY is never used, so a developer's own key can't send material.
+      apiKey: env.CUE_QUESTION_API_KEY?.trim() || null,
+      model: env.CUE_QUESTION_MODEL?.trim() || DEFAULT_QUESTION_MODEL,
+      promptFile: env.CUE_QUESTION_PROMPT_FILE?.trim() || DEFAULT_PROMPT_FILE,
     },
     port: Number(env.PORT ?? 3000),
     databaseFile: env.CUE_DB_FILE ?? "cue.db",
