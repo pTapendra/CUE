@@ -113,8 +113,8 @@ Demo logins are written to `seed/local-canvas-accounts.csv`. The demo data is th
 
 To test Cue from a phone against it:
 
-1. `scripts/local-canvas.sh start`, and answer **yes** to ngrok. That writes this Canvas's login settings into `server/.env`, replacing the mock's. Keep that window open.
-2. Restart Cue's server, and in the app log in with Canvas as a student from `seed/local-canvas-accounts.csv` (for example `maya.thompson@students.cue.demo`).
+1. `scripts/local-canvas.sh start`, and answer **yes** to ngrok. That writes this Canvas's login settings into `server/.env`, replacing the mock's. It also gives Cue's key in Canvas any permissions a newer Cue needs, such as Import from Canvas's. Keep that window open.
+2. Restart Cue's server. In the app, log in with Canvas as a student from `seed/local-canvas-accounts.csv` (for example `maya.thompson@students.cue.demo`). After the key's permissions change, log out and in again, because an older login doesn't have them.
 3. Go through the same checks as with the mock.
 
 To go back to the mock, put its lines back into `server/.env` and restart the server.

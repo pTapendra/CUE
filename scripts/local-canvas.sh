@@ -684,8 +684,21 @@ create_cue_developer_key() { # canvas_dir
   printf '%s\n' "$key"
 }
 
+# The scopes Cue's key in this Canvas was last given, kept beside Canvas (like
+# the ngrok files), so start knows when a newer Cue needs more of them.
+key_scopes_file() { # canvas_dir
+  printf '%s\n' "$1/.cue-key-scopes"
+}
+
+# True when the key in this Canvas has exactly the scopes Cue asks for now.
+key_scopes_current() { # canvas_dir
+  [ "$(cat "$(key_scopes_file "$1")" 2>/dev/null)" = "$CUE_SCOPES" ]
+}
+
 # Sets up Canvas login for Cue, unless server/.env already has it for this
-# address and Canvas still knows the key. A failure only warns: Canvas stays up.
+# address, Canvas still knows the key, and the key has the scopes Cue asks for.
+# Otherwise it creates the key, or updates its scopes (same id and secret). A
+# failure only warns: Canvas stays up.
 ensure_cue_login() { # canvas_dir ngrok_url
   local file id creds
   CUE_LOGIN_READY=0 # set to 1 when login is set up, for the closing text of start
@@ -694,18 +707,31 @@ ensure_cue_login() { # canvas_dir ngrok_url
     id="$(env_get "$file" CUE_CANVAS_CLIENT_ID)"
     if [ "$(env_get "$file" CUE_CANVAS_URL)" = "$2" ] && [ -n "$id" ] &&
       [ -n "$(env_get "$file" CUE_CANVAS_CLIENT_SECRET)" ] && cue_key_known "$2" "$id"; then
-      say "Canvas login for Cue is already set up."
-      CUE_LOGIN_READY=1
-      return 0
-    fi
-    say "Setting up Canvas login for Cue (about a minute)..."
-    if creds="$(create_cue_developer_key "$1")" &&
-      env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
-      env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
-      env_set "$file" CUE_CANVAS_URL "$2"; then
-      say "Restart Cue's server so it picks up Canvas login."
-      CUE_LOGIN_READY=1
-      return 0
+      if key_scopes_current "$1"; then
+        say "Canvas login for Cue is already set up."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
+      say "This version of Cue reads more of Canvas: updating Cue's key in Canvas (about a minute)..."
+      if creds="$(create_cue_developer_key "$1")" &&
+        env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
+        env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
+        printf '%s\n' "$CUE_SCOPES" >"$(key_scopes_file "$1")"; then
+        say "Restart Cue's server, then log in to Canvas again in Cue: earlier logins don't have the new permissions."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
+    else
+      say "Setting up Canvas login for Cue (about a minute)..."
+      if creds="$(create_cue_developer_key "$1")" &&
+        env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
+        env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
+        env_set "$file" CUE_CANVAS_URL "$2" &&
+        printf '%s\n' "$CUE_SCOPES" >"$(key_scopes_file "$1")"; then
+        say "Restart Cue's server so it picks up Canvas login."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
     fi
   fi
   warn "Couldn't set up Canvas login for Cue. Students can still connect with an access token."

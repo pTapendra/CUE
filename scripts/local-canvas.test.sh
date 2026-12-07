@@ -781,6 +781,7 @@ test_ensure_cue_login_writes_settings_and_never_prints_the_secret() {
   assert_contains "makes a deactivated key active again" 'key.workflow_state = "active"' "$log"
   assert_contains "says what it does" "Setting up Canvas login for Cue (about a minute)..." "$(cat "$T/out")"
   assert_contains "says to restart" "Restart Cue's server so it picks up Canvas login." "$(cat "$T/out")"
+  assert_eq "remembers the key's scopes" "$CUE_SCOPES" "$(cat "$T/canvas/.cue-key-scopes")"
   case "$(cat "$T/out")" in *s3cr*) assert_eq "secret not printed" "hidden" "printed" ;; esac
 }
 
@@ -788,6 +789,7 @@ test_ensure_cue_login_skips_when_already_set_up() {
   export CUE_SERVER_ENV="$T/server.env"
   mkdir -p "$T/canvas"
   printf 'CUE_SECRET_KEY=k\nCUE_CANVAS_URL=https://my-name.ngrok-free.dev\nCUE_CANVAS_CLIENT_ID=10000000000001\nCUE_CANVAS_CLIENT_SECRET=s3cr\n' >"$CUE_SERVER_ENV"
+  printf '%s\n' "$CUE_SCOPES" >"$T/canvas/.cue-key-scopes"
   local before
   before="$(cat "$CUE_SERVER_ENV")"
   stub docker 'echo "$*" >>"$T/docker.log"'
@@ -798,6 +800,35 @@ test_ensure_cue_login_skips_when_already_set_up() {
   assert_eq "login ready" "1" "$CUE_LOGIN_READY"
   assert_eq "docker not called" "" "$(cat "$T/docker.log" 2>/dev/null)"
   assert_eq "file unchanged" "$before" "$(cat "$CUE_SERVER_ENV")"
+}
+
+# A key made by an older Cue (no scopes file, or fewer scopes) is updated in
+# place, even when the address hasn't changed.
+test_ensure_cue_login_updates_a_key_with_older_scopes() {
+  export CUE_SERVER_ENV="$T/server.env"
+  mkdir -p "$T/canvas"
+  printf 'CUE_SECRET_KEY=k\nCUE_CANVAS_URL=https://my-name.ngrok-free.dev\nCUE_CANVAS_CLIENT_ID=10000000000001\nCUE_CANVAS_CLIENT_SECRET=s3cr\n' >"$CUE_SERVER_ENV"
+  stub docker 'echo "$*" >>"$T/docker.log"; echo "CUE_KEY 10000000000001 s3cr"'
+  stub curl 'printf 302'
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >"$T/out" 2>&1
+  assert_eq "status" "0" "$?"
+  assert_true "no scopes file: key step ran" test -s "$T/docker.log"
+  assert_contains "with the new scopes" "url:GET|/api/v1/courses/:course_id/modules/:module_id/items" "$(cat "$T/docker.log")"
+  assert_contains "says why" "updating Cue's key in Canvas" "$(cat "$T/out")"
+  assert_contains "says to log in again" "log in to Canvas again in Cue" "$(cat "$T/out")"
+  assert_eq "login ready" "1" "$CUE_LOGIN_READY"
+  assert_eq "address kept" "https://my-name.ngrok-free.dev" "$(env_get "$CUE_SERVER_ENV" CUE_CANVAS_URL)"
+  assert_eq "remembers the scopes" "$CUE_SCOPES" "$(cat "$T/canvas/.cue-key-scopes")"
+
+  rm -f "$T/docker.log"
+  printf 'url:GET|/api/v1/courses\n' >"$T/canvas/.cue-key-scopes"
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >/dev/null 2>&1
+  assert_true "fewer scopes: key step ran" test -s "$T/docker.log"
+
+  rm -f "$T/docker.log"
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >"$T/out" 2>&1
+  assert_eq "then it skips" "Canvas login for Cue is already set up." "$(cat "$T/out")"
+  assert_eq "docker not called" "" "$(cat "$T/docker.log" 2>/dev/null)"
 }
 
 test_ensure_cue_login_sets_up_again_for_a_new_address_or_a_forgotten_key() {
