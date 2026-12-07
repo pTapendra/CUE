@@ -96,6 +96,15 @@ export function TopicScreen({ navigation, route }: RootScreenProps<'Topic'>) {
         })}
 
         {course ? <Button title="Add material" variant="secondary" onPress={() => setSheet({ material: null })} /> : null}
+        {topic.topic && topic.materials.length > 0 ? (
+          <Button
+            title="Quiz me on this topic"
+            variant="secondary"
+            onPress={() =>
+              navigation.navigate('QuizSetup', { scope: { kind: 'topic', courseId, topicId }, title: `Quiz on ${topic.topic!.name}` })
+            }
+          />
+        ) : null}
       </ScrollView>
 
       {sheet && course ? (

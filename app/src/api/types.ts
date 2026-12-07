@@ -209,3 +209,42 @@ export interface MaterialInput {
   examId: string | null;
   slides?: SlidePick | null;
 }
+
+/** Where a quiz was started from; it decides what is preselected and, for an exam, what can be chosen. */
+export type QuizScope =
+  | { kind: 'topic'; courseId: string; topicId: string }
+  | { kind: 'course'; courseId: string }
+  | { kind: 'exam'; courseId: string; examId: string };
+
+/** A question as the app gets it: no answer until it is answered. */
+export interface QuizQuestion {
+  id: string;
+  position: number;
+  prompt: string;
+  options: string[];
+  topicName: string;
+}
+
+export interface QuizStarted {
+  id: string;
+  /** "offline": practice questions made without the question service. */
+  generator: 'claude' | 'offline';
+  /** Cue used part of the material because it was long. */
+  trimmed: boolean;
+  discarded: number;
+  questions: QuizQuestion[];
+}
+
+export interface AnswerMarked {
+  correct: boolean;
+  correctIndex: number;
+  explanation: string;
+  quote: string;
+  topicName: string;
+}
+
+export interface QuizResult {
+  right: number;
+  answered: number;
+  topics: { topicId: string; name: string; right: number; answered: number }[];
+}

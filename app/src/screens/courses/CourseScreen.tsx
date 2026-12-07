@@ -20,6 +20,7 @@ import {
 import { space, type, useTokens } from '../../ui/tokens';
 import { courseDetail, type ExamPlan } from '../../viewmodels/courses';
 import { examChoices, materialCountLabel } from '../../viewmodels/topics';
+import { useCourseMaterial } from '../../viewmodels/useCourseMaterial';
 import { useTopics } from '../../viewmodels/useTopics';
 import { useItemActions } from '../../viewmodels/useItemActions';
 import { useOverview } from '../../viewmodels/useOverview';
@@ -39,6 +40,7 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
   const [editing, setEditing] = useState<Item | null>(null);
   const [adding, setAdding] = useState(false);
   const topics = useTopics(route.params.courseId);
+  const material = useCourseMaterial(route.params.courseId);
   const toast = useToast();
   const now = new Date();
 
@@ -111,6 +113,15 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                     mark={color.mark}
                     onEdit={() => setEditing(plan.exam)}
                     onSchedule={() => viewInSchedule(plan)}
+                    onQuiz={
+                      material.materials.some((m) => m.examId === plan.exam.id)
+                        ? () =>
+                            navigation.navigate('QuizSetup', {
+                              scope: { kind: 'exam', courseId: route.params.courseId, examId: plan.exam.id },
+                              title: `Quiz on ${plan.exam.title}`,
+                            })
+                        : null
+                    }
                   />
                 ))}
                 {/* Past or done, dimmed with colour (never opacity); a done exam without a date is last. */}
@@ -155,6 +166,15 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                   ))
                 )}
                 <Button title="Add material" variant="secondary" onPress={() => setAdding(true)} />
+                {course && (topics.topics ?? []).some((t) => t.materialCount > 0) ? (
+                  <Button
+                    title="Quiz me on this course"
+                    variant="secondary"
+                    onPress={() =>
+                      navigation.navigate('QuizSetup', { scope: { kind: 'course', courseId: course.id }, title: `Quiz on ${course.name}` })
+                    }
+                  />
+                ) : null}
               </>
             ) : detail.work.length === 0 ? (
               <Text style={[type.body, { color: colors.text2 }]}>No assignments or events in this course.</Text>
@@ -193,6 +213,7 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
           onSaved={(warning) => {
             if (warning) toast.show(warning);
             topics.reload();
+            material.reload();
             reload();
           }}
           onClose={() => setAdding(false)}
@@ -226,11 +247,14 @@ function ExamCard({
   mark,
   onEdit,
   onSchedule,
+  onQuiz,
 }: {
   plan: ExamPlan;
   mark: string;
   onEdit: () => void;
   onSchedule: () => void;
+  /** Shown only when the exam has material. */
+  onQuiz: (() => void) | null;
 }) {
   const { colors } = useTokens();
   const { exam } = plan;
@@ -262,6 +286,7 @@ function ExamCard({
           <Text style={[type.body, { color: colors.text2 }]}>No study blocks yet</Text>
         )}
         {exam.dueAt || plan.firstBlockStart ? <Button title="View in Schedule" variant="secondary" onPress={onSchedule} /> : null}
+        {onQuiz ? <Button title="Quiz me" variant="secondary" onPress={onQuiz} /> : null}
       </View>
     </Card>
   );

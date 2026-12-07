@@ -3,6 +3,8 @@ import type { ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem
 export type FakeTopic = { id: string; courseId: string; name: string };
 export type FakeMaterial = Material & { slideText: string | null };
 
+export type FakeQuestion = { id: string; prompt: string; options: string[]; correctIndex: number; topicName: string; explanation: string; quote: string };
+
 type Handler = (body: any, url: URL) => { status: number; body?: unknown };
 
 /** A tiny in-memory stand-in for the Cue server, answering through `fetch`. */
@@ -57,6 +59,15 @@ export function fakeServer() {
     materials: [] as FakeMaterial[],
     /** How an uploaded slide file reads: its name and pages, whether it has little text, or a refusal. */
     upload: { name: 'slides.pdf', pages: 3, littleText: false, text: 'Slide text', refuse: null as { status: number; error: string; message: string } | null },
+    /** The quiz POST /api/quizzes makes; `fail` refuses it instead. Answers and flags are recorded. */
+    quiz: {
+      generator: 'claude' as 'claude' | 'offline',
+      trimmed: false,
+      questions: [] as FakeQuestion[],
+      fail: null as { status: number; error: string; message: string } | null,
+      answers: {} as Record<string, number>,
+      flagged: [] as string[],
+    },
     calls: [] as { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[],
   };
 
@@ -148,6 +159,49 @@ export function fakeServer() {
       return { status: saved ? 200 : 201, body: { material: summary(material), warning: file && slides.littleText ? LITTLE : null } };
     }
     return null;
+  }
+
+  /** Quizzes, as the real server answers them (only what the app uses). */
+  function quizRoute(method: string, path: string): { status: number; body?: unknown } | null {
+    const q = state.quiz;
+    if (method === 'POST' && path === '/api/quizzes') {
+      if (q.fail) return { status: q.fail.status, body: { error: q.fail.error, message: q.fail.message } };
+      const questions = q.questions.map((x, i) => ({ id: x.id, position: i + 1, prompt: x.prompt, options: x.options, topicName: x.topicName }));
+      return { status: 201, body: { id: 'quiz-1', generator: q.generator, trimmed: q.trimmed, discarded: 0, questions } };
+    }
+    let m: RegExpExecArray | null;
+    if ((m = /^\/api\/quizzes\/[^/]+\/questions\/([^/]+)\/(answer|flag)$/.exec(path))) {
+      const question = q.questions.find((x) => x.id === m![1]);
+      if (!question) return notFound;
+      if (m[2] === 'flag') {
+        q.flagged.push(question.id);
+        return { status: 204 };
+      }
+      if (question.id in q.answers) return { status: 409, body: { error: 'already_answered', message: 'x' } };
+      return null; // the answer itself needs the body: see `answer`
+    }
+    if ((m = /^\/api\/quizzes\/[^/]+\/result$/.exec(path))) {
+      const counted = q.questions.filter((x) => x.id in q.answers && !q.flagged.includes(x.id));
+      const topics = new Map<string, { topicId: string; name: string; right: number; answered: number }>();
+      for (const x of counted) {
+        const t = topics.get(x.topicName) ?? { topicId: x.topicName, name: x.topicName, right: 0, answered: 0 };
+        t.answered++;
+        if (q.answers[x.id] === x.correctIndex) t.right++;
+        topics.set(x.topicName, t);
+      }
+      const list = [...topics.values()].sort((a, b) => a.right / a.answered - b.right / b.answered || a.name.localeCompare(b.name));
+      return { status: 200, body: { right: list.reduce((n, t) => n + t.right, 0), answered: counted.length, topics: list } };
+    }
+    return null;
+  }
+
+  function answer(path: string, body: any): { status: number; body?: unknown } | null {
+    const m = /^\/api\/quizzes\/[^/]+\/questions\/([^/]+)\/answer$/.exec(path);
+    const question = m ? state.quiz.questions.find((x) => x.id === m[1]) : undefined;
+    if (!question) return null;
+    state.quiz.answers[question.id] = body.choice;
+    const { correctIndex, explanation, quote, topicName } = question;
+    return { status: 200, body: { correct: body.choice === correctIndex, correctIndex, explanation, quote, topicName } };
   }
 
   /** The `deviceToken` a login or token connect replies with when it switches the phone's account. */
@@ -309,7 +363,7 @@ export function fakeServer() {
     let material: ReturnType<typeof materialRoute> = null;
     if (switched && auth !== null && auth !== `Bearer ${state.switchToken}`) {
       result = { status: 401, body: { error: 'unauthorized', message: 'x' } };
-    } else if ((material = materialRoute(method, url.pathname, body))) {
+    } else if ((material = materialRoute(method, url.pathname, body) ?? quizRoute(method, url.pathname) ?? answer(url.pathname, body))) {
       result = material;
     } else if (method === 'POST' && block) {
       const found = state.blocks.find((k) => k.id === block[1]);

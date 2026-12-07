@@ -9,6 +9,8 @@ import { CourseScreen } from '../screens/courses/CourseScreen';
 import { CoursesScreen } from '../screens/courses/CoursesScreen';
 import { TopicScreen } from '../screens/courses/TopicScreen';
 import { TokenConnectScreen } from '../screens/connect/TokenConnectScreen';
+import { QuizScreen } from '../screens/quiz/QuizScreen';
+import { QuizSetupScreen } from '../screens/quiz/QuizSetupScreen';
 import { ReviewScreen } from '../screens/review/ReviewScreen';
 import { ScheduleScreen } from '../screens/schedule/ScheduleScreen';
 import { SettingsScreen } from '../screens/settings/SettingsScreen';
@@ -71,6 +73,8 @@ export function RootNavigator({ initialRouteName, startup }: { initialRouteName:
             <Stack.Screen name="Review" component={ReviewRoute} />
             <Stack.Screen name="TokenConnect" component={TokenConnectRoute} />
             <Stack.Screen name="Settings" component={SettingsRoute} />
+            <Stack.Screen name="QuizSetup" component={QuizSetupRoute} />
+            <Stack.Screen name="Quiz" component={QuizRoute} />
           </Stack.Group>
         </Stack.Navigator>
       </NavigationContainer>
@@ -164,6 +168,22 @@ function SettingsRoute(props: RootScreenProps<'Settings'>) {
   return (
     <Page>
       <SettingsScreen {...props} />
+    </Page>
+  );
+}
+
+function QuizSetupRoute(props: RootScreenProps<'QuizSetup'>) {
+  return (
+    <Page>
+      <QuizSetupScreen {...props} />
+    </Page>
+  );
+}
+
+function QuizRoute(props: RootScreenProps<'Quiz'>) {
+  return (
+    <Page>
+      <QuizScreen {...props} />
     </Page>
   );
 }

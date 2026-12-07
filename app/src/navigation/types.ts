@@ -1,7 +1,7 @@
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps, NavigatorScreenParams } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { SyncPreview } from '../api/types';
+import type { QuizScope, QuizStarted, SyncPreview } from '../api/types';
 
 export type TabParamList = {
   Today: undefined;
@@ -30,6 +30,10 @@ export type RootStackParamList = {
   Review: { preview?: SyncPreview } | undefined;
   /** A modal: the token form, for a server without Canvas login. */
   TokenConnect: undefined;
+  /** A modal: choose material for a quiz. `title` heads the screen. */
+  QuizSetup: { scope: QuizScope; title: string };
+  /** A modal: the quiz the server made. */
+  Quiz: { quiz: QuizStarted };
 };
 
 export type RootScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, T>;

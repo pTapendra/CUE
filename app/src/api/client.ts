@@ -1,4 +1,5 @@
 import type {
+  AnswerMarked,
   CanvasLoginStart,
   ConnectionStatus,
   Course,
@@ -11,6 +12,8 @@ import type {
   MaterialSaved,
   Overview,
   PlannerSettings,
+  QuizResult,
+  QuizStarted,
   SyncCounts,
   SyncPreview,
   Topic,
@@ -65,6 +68,11 @@ export function friendlyMessage(err: unknown): string {
         return err.message;
       case 'topic_exists':
         return 'This course already has a topic with that name.';
+      case 'quiz_limit':
+      case 'questions_unavailable':
+        return err.message;
+      case 'already_answered':
+        return 'This question has already been answered.';
       default:
         return err.message || 'Something went wrong.';
     }
@@ -294,6 +302,22 @@ export class ApiClient {
       form.append('removeSlides', '1');
     }
     return this.call<MaterialSaved>(id ? 'PATCH' : 'POST', id ? `/api/materials/${id}` : '/api/materials', form);
+  }
+
+  startQuiz(input: { courseId: string; examId: string | null; materialIds: string[]; count: number }) {
+    return this.call<QuizStarted>('POST', '/api/quizzes', input);
+  }
+
+  answerQuestion(quizId: string, questionId: string, choice: number) {
+    return this.call<AnswerMarked>('POST', `/api/quizzes/${quizId}/questions/${questionId}/answer`, { choice });
+  }
+
+  flagQuestion(quizId: string, questionId: string) {
+    return this.call<void>('POST', `/api/quizzes/${quizId}/questions/${questionId}/flag`, {});
+  }
+
+  quizResult(quizId: string) {
+    return this.call<QuizResult>('GET', `/api/quizzes/${quizId}/result`);
   }
 
   deleteMaterial(id: string) {
