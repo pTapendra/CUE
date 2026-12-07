@@ -94,7 +94,7 @@ describe('Topics on the course page', () => {
 
     const [post] = posts(server, '/api/materials');
     expect(post!.body).toMatchObject({ courseId: 'c-se', topicName: 'Design patterns', note: 'Observer lets a subject notify its listeners.', examId: '' });
-    expect(texts(root)).toEqual(expect.arrayContaining(['Design patterns', '1 item']));
+    expect(texts(root)).toEqual(expect.arrayContaining(['Design patterns', '1 item · Not quizzed yet']));
     expect(texts(root)).not.toContain('No topics yet.');
   });
 
@@ -180,7 +180,7 @@ describe('A topic', () => {
 
   async function openUml() {
     const opened = await openTopics(withTopic);
-    expect(texts(opened.root)).toEqual(expect.arrayContaining(['Testing', '0 items', 'UML', '2 items']));
+    expect(texts(opened.root)).toEqual(expect.arrayContaining(['Testing', '0 items · Not quizzed yet', 'UML', '2 items · Not quizzed yet']));
     await press(opened.root, 'UML');
     await flush();
     return opened;

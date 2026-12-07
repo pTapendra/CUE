@@ -160,7 +160,7 @@ describe('Import from Canvas', () => {
       note: 'Observer notifies listeners.',
       canvasFileIds: ['f3'],
     });
-    expect(texts(root)).toEqual(expect.arrayContaining(['Patterns', '1 item']));
+    expect(texts(root)).toEqual(expect.arrayContaining(['Patterns', '1 item · Not quizzed yet']));
     expect(texts(root)).not.toContain('Import from Canvas');
   });
 
@@ -178,7 +178,7 @@ describe('Import from Canvas', () => {
     await flush();
 
     expect(imports(server)[0]!.body).toEqual({ courseId: 'c-se', topicName: 'Weeks', examId: 'mid', note: null, canvasFileIds: ['f3', 'f1'] });
-    expect(texts(root)).toEqual(expect.arrayContaining(['Weeks', '2 items']));
+    expect(texts(root)).toEqual(expect.arrayContaining(['Weeks', '2 items · Not quizzed yet']));
   });
 
   it('keeps the sheet open and says which files could not be added, and why', async () => {

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Item } from '../../api/types';
+import type { Item, TopicSummary } from '../../api/types';
 import { dayKey, dayLabel } from '../../dates';
 import type { RootScreenProps } from '../../navigation/types';
 import { courseColorFor } from '../../ui/courseColors';
@@ -19,7 +19,7 @@ import {
 } from '../../ui/kit';
 import { space, type, useTokens } from '../../ui/tokens';
 import { courseDetail, type ExamPlan } from '../../viewmodels/courses';
-import { examChoices, materialCountLabel } from '../../viewmodels/topics';
+import { examChoices, examWeakTopics, lastQuizLabel, topicMeta, WEAK_SHOWN } from '../../viewmodels/topics';
 import { useCourseMaterial } from '../../viewmodels/useCourseMaterial';
 import { useTopics } from '../../viewmodels/useTopics';
 import { useItemActions } from '../../viewmodels/useItemActions';
@@ -38,7 +38,8 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
   const actions = useItemActions(reload);
   const [tab, setTab] = useState<Tab>('exams');
   const [editing, setEditing] = useState<Item | null>(null);
-  const [adding, setAdding] = useState(false);
+  /** The material sheet, when open: `examId` presets the exam when adding from an exam card. */
+  const [adding, setAdding] = useState<{ examId: string | null } | null>(null);
   const topics = useTopics(route.params.courseId);
   const material = useCourseMaterial(route.params.courseId);
   const toast = useToast();
@@ -113,6 +114,8 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                     mark={color.mark}
                     onEdit={() => setEditing(plan.exam)}
                     onSchedule={() => viewInSchedule(plan)}
+                    weakTopics={examWeakTopics(topics.topics ?? [], material.materials, plan.exam.id)}
+                    onAddMaterial={() => setAdding({ examId: plan.exam.id })}
                     onQuiz={
                       material.materials.some((m) => m.examId === plan.exam.id)
                         ? () =>
@@ -160,12 +163,12 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                     <ListRow
                       key={t.id}
                       title={t.name}
-                      meta={materialCountLabel(t.materialCount)}
+                      meta={topicMeta(t)}
                       onPress={() => navigation.navigate('Topic', { topicId: t.id, courseId: route.params.courseId })}
                     />
                   ))
                 )}
-                <Button title="Add material" variant="secondary" onPress={() => setAdding(true)} />
+                <Button title="Add material" variant="secondary" onPress={() => setAdding({ examId: null })} />
                 {course && (topics.topics ?? []).some((t) => t.materialCount > 0) ? (
                   <Button
                     title="Quiz me on this course"
@@ -210,15 +213,16 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
           topics={topics.topics ?? []}
           exams={examChoices([...overview.items, ...overview.undated], course.id, now)}
           material={null}
+          examId={adding.examId}
           onSaved={(warning) => {
             if (warning) toast.show(warning);
             topics.reload();
             material.reload();
             reload();
           }}
-          onClose={() => setAdding(false)}
+          onClose={() => setAdding(null)}
           onOpenSettings={() => {
-            setAdding(false);
+            setAdding(null);
             navigation.navigate('Settings');
           }}
         />
@@ -249,19 +253,26 @@ function dateButtonLabel(exam: Item): string {
 function ExamCard({
   plan,
   mark,
+  weakTopics,
   onEdit,
   onSchedule,
+  onAddMaterial,
   onQuiz,
 }: {
   plan: ExamPlan;
   mark: string;
+  /** The exam's topics, weakest first: those with material for it. */
+  weakTopics: TopicSummary[];
   onEdit: () => void;
   onSchedule: () => void;
+  onAddMaterial: () => void;
   /** Shown only when the exam has material. */
   onQuiz: (() => void) | null;
 }) {
   const { colors } = useTokens();
   const { exam } = plan;
+  const [allTopics, setAllTopics] = useState(false);
+  const shownTopics = allTopics ? weakTopics : weakTopics.slice(0, WEAK_SHOWN);
   return (
     <Card>
       <View style={styles.card}>
@@ -290,7 +301,24 @@ function ExamCard({
           <Text style={[type.body, { color: colors.text2 }]}>No study blocks yet</Text>
         )}
         {exam.dueAt || plan.firstBlockStart ? <Button title="View in Schedule" variant="secondary" onPress={onSchedule} /> : null}
+        {weakTopics.length > 0 ? (
+          <View style={styles.weak}>
+            <Text style={[type.meta, { color: colors.text2 }]}>Weak topics</Text>
+            {shownTopics.map((t) => (
+              <View key={t.id} style={styles.weakRow}>
+                <Text style={[type.body, styles.flex, { color: colors.text }]} numberOfLines={1}>
+                  {t.name}
+                </Text>
+                <Text style={[type.meta, { color: colors.text2 }]}>{lastQuizLabel(t.lastResult)}</Text>
+              </View>
+            ))}
+            {!allTopics && weakTopics.length > WEAK_SHOWN ? (
+              <Button title={`Show all ${weakTopics.length}`} variant="plain" onPress={() => setAllTopics(true)} />
+            ) : null}
+          </View>
+        ) : null}
         {onQuiz ? <Button title="Quiz me" variant="secondary" onPress={onQuiz} /> : null}
+        {onQuiz ? <Button title="Add material for this exam" variant="plain" onPress={onAddMaterial} /> : null}
       </View>
     </Card>
   );
@@ -310,4 +338,6 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
   dateButton: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   workRow: { flexDirection: 'row', alignItems: 'center' },
+  weak: { gap: space.xs },
+  weakRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
 });

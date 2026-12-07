@@ -1,5 +1,5 @@
 import type { Item, Material } from '../src/api/types';
-import { examChoices, materialCountLabel, materialLines, noCourseLine, notePreview, tooLarge } from '../src/viewmodels/topics';
+import { examChoices, examWeakTopics, lastQuizLabel, materialCountLabel, materialLines, noCourseLine, notePreview, tooLarge, topicMeta } from '../src/viewmodels/topics';
 
 const now = new Date(2026, 10, 2, 9, 0);
 const nov = (day: number) => new Date(2026, 10, day, 9).toISOString();
@@ -93,5 +93,30 @@ describe('exam choices', () => {
 
   it('keeps a past exam the material is already for', () => {
     expect(examChoices(items, 'c1', now, 'past').map((e) => e.id)).toContain('past');
+  });
+});
+
+describe('weak topics', () => {
+  const result = (right: number, answered: number) => ({ right, answered, quizAt: 'x' });
+
+  it('says how the last quiz went, or that there was none', () => {
+    expect(lastQuizLabel(result(2, 5))).toBe('Last quiz: 2 of 5 right');
+    expect(lastQuizLabel(null)).toBe('Not quizzed yet');
+    expect(topicMeta({ id: 't', name: 'UML', materialCount: 3, lastResult: result(0, 1) })).toBe('3 items · Last quiz: 0 of 1 right');
+  });
+
+  it("keeps an exam's topics in the course's weakest-first order", () => {
+    const topics = [
+      { id: 'uml', name: 'UML', materialCount: 1, lastResult: result(0, 2) },
+      { id: 'pat', name: 'Patterns', materialCount: 2, lastResult: result(1, 2) },
+      { id: 'test', name: 'Testing', materialCount: 1, lastResult: null },
+    ];
+    const materials = [
+      material({ id: 'a', topicId: 'test', examId: 'mid' }),
+      material({ id: 'b', topicId: 'uml', examId: 'mid' }),
+      material({ id: 'c', topicId: 'pat', examId: 'final' }),
+    ];
+    expect(examWeakTopics(topics, materials, 'mid').map((t) => t.id)).toEqual(['uml', 'test']);
+    expect(examWeakTopics(topics, materials, 'none')).toEqual([]);
   });
 });

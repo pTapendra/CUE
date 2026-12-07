@@ -56,6 +56,8 @@ export function fakeServer() {
       skipped: [] as ProposedItem[],
     },
     topics: [] as FakeTopic[],
+    /** The last quiz result of each topic, by topic ID. */
+    lastResults: {} as Record<string, { right: number; answered: number; quizAt: string }>,
     materials: [] as FakeMaterial[],
     /** How an uploaded slide file reads: its name and pages, whether it has little text, or a refusal. */
     upload: { name: 'slides.pdf', pages: 3, littleText: false, text: 'Slide text', refuse: null as { status: number; error: string; message: string } | null },
@@ -94,10 +96,22 @@ export function fakeServer() {
     if ((m = /^\/api\/courses\/([^/]+)\/topics$/.exec(path))) {
       const courseId = m[1]!;
       if (method === 'GET') {
+        // Weakest first, as the server orders them; never-quizzed topics last, by name.
+        const share = (r: { right: number; answered: number }) => r.right / r.answered;
         const topics = state.topics
           .filter((t) => t.courseId === courseId)
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((t) => ({ id: t.id, name: t.name, materialCount: state.materials.filter((x) => x.topicId === t.id).length, lastResult: null }));
+          .map((t) => ({
+            id: t.id,
+            name: t.name,
+            materialCount: state.materials.filter((x) => x.topicId === t.id).length,
+            lastResult: state.lastResults[t.id] ?? null,
+          }))
+          .sort((a, b) => {
+            const x = a.lastResult;
+            const y = b.lastResult;
+            if (!x || !y) return x ? -1 : y ? 1 : a.name.localeCompare(b.name);
+            return share(x) - share(y) || x.quizAt.localeCompare(y.quizAt) || a.name.localeCompare(b.name);
+          });
         return { status: 200, body: { topics } };
       }
       if (state.topics.some((t) => t.courseId === courseId && t.name.toLowerCase() === body.name.toLowerCase())) {

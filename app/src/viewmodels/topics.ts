@@ -1,4 +1,4 @@
-import type { Course, Item, Material, SlidePick } from '../api/types';
+import type { Course, Item, Material, SlidePick, TopicSummary } from '../api/types';
 
 /** The largest slide file the server reads, so the phone can say so before uploading. */
 export const MAX_SLIDE_BYTES = 25 * 1024 * 1024;
@@ -59,4 +59,26 @@ export function noCourseLine(course: Course): string {
 /** Whether a picked file is too large to upload. */
 export function tooLarge(pick: SlidePick): boolean {
   return pick.size !== null && pick.size > MAX_SLIDE_BYTES;
+}
+
+/** How many weak topics an exam card shows before "Show all N". */
+export const WEAK_SHOWN = 3;
+
+/** "Last quiz: 2 of 5 right", or "Not quizzed yet". */
+export function lastQuizLabel(result: TopicSummary['lastResult']): string {
+  return result ? `Last quiz: ${result.right} of ${result.answered} right` : 'Not quizzed yet';
+}
+
+/** A topic row's line: how much material, and how the last quiz went. */
+export function topicMeta(t: TopicSummary): string {
+  return `${materialCountLabel(t.materialCount)} · ${lastQuizLabel(t.lastResult)}`;
+}
+
+/**
+ * An exam's topics, weakest first: the course's topics (which come weakest first) that have material for
+ * the exam.
+ */
+export function examWeakTopics(topics: TopicSummary[], materials: Material[], examId: string): TopicSummary[] {
+  const withMaterial = new Set(materials.filter((m) => m.examId === examId).map((m) => m.topicId));
+  return topics.filter((t) => withMaterial.has(t.id));
 }
