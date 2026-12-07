@@ -20,6 +20,7 @@ const POINTS = [
     text: 'When you ask for a quiz, only the text of the material you selected is sent to the question service.',
   },
   { title: 'Files from Canvas', text: 'When you import a file from Canvas, Cue downloads it, keeps its text and deletes the file.' },
+  { title: 'Reminders', text: 'Cue keeps your quiet hours and which reminders you answered or dismissed.' },
   {
     title: 'You can remove it all',
     text: 'Delete all my data, in Settings, removes your account and everything Cue holds for you, on every phone.',

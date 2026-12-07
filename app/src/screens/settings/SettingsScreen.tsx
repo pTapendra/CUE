@@ -15,8 +15,9 @@ import { syncedLabel } from '../../viewmodels/today';
 import { hoursText, studyTimesSummary } from '../../viewmodels/useStudyTimes';
 import { useSync } from '../../viewmodels/useSync';
 import { CanvasLoginSheet } from '../CanvasLoginScreen';
+import { RemindersSection } from './RemindersSection';
 
-/** Settings, a full-screen modal opened from the profile icon on every page: Canvas, the study plan, privacy and the version. */
+/** Settings, a full-screen modal opened from the profile icon on every page: Canvas, the study plan, reminders, privacy and the version. */
 export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const api = useApi();
   const { colors } = useTokens();
@@ -163,6 +164,11 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
             meta={planner ? hoursText(Math.round(planner.dailyLimitMinutes / 60)) : undefined}
             onPress={studyTimes}
           />
+        </Group>
+
+        <SectionHeader title="Reminders" />
+        <Group>
+          <RemindersSection />
         </Group>
 
         <SectionHeader title="Privacy" />

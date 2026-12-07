@@ -30,6 +30,8 @@ interface RemindersValue {
   open: (tap: ReminderTap) => void;
   closeFollowUp: () => void;
   dismiss: (id: string) => Promise<void>;
+  /** Saves the switch and quiet hours; the server re-plans, and the phone re-syncs. Throws when refused. */
+  saveSettings: (next: Pick<ReminderSettings, 'enabled' | 'quietStart' | 'quietEnd'>) => Promise<void>;
 }
 
 const RemindersContext = createContext<RemindersValue | null>(null);
@@ -225,9 +227,17 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
     [api, sync],
   );
 
+  const saveSettings = useCallback(
+    async (next: Pick<ReminderSettings, 'enabled' | 'quietStart' | 'quietEnd'>) => {
+      const saved = await api.saveReminderSettings(next);
+      if (mounted.current) setSettings(saved.settings);
+    },
+    [api],
+  );
+
   const value = useMemo<RemindersValue>(
-    () => ({ inbox, settings, permission, followUp, sync, open, closeFollowUp: () => setFollowUp(null), dismiss }),
-    [inbox, settings, permission, followUp, sync, open, dismiss],
+    () => ({ inbox, settings, permission, followUp, sync, open, closeFollowUp: () => setFollowUp(null), dismiss, saveSettings }),
+    [inbox, settings, permission, followUp, sync, open, dismiss, saveSettings],
   );
 
   return (

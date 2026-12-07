@@ -1,10 +1,12 @@
 import React from 'react';
+import { Linking } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { ApiClient } from '../src/api/client';
 import type { Item, Reminder, StudyBlock } from '../src/api/types';
 import type { NotificationPermission, ReminderTap } from '../src/notifications/LocalNotifier';
 import { ASKED_KEY, GONE_FOLLOW_UP, tapOf } from '../src/notifications/RemindersProvider';
+import { PHONE_NOTIFICATIONS_OFF, SAME_QUIET_HOURS } from '../src/screens/settings/RemindersSection';
 import { fakeNotifier } from '../test-support/fakeNotifier';
 import { fakeServer, memoryStore } from '../test-support/fakeServer';
 import { comeBackToApp, flush, press, tap, texts } from '../test-support/ui';
@@ -374,5 +376,88 @@ describe('the follow-up: "How did it go?"', () => {
     await flush();
     expect(texts(root)).toContain(GONE_FOLLOW_UP);
     expect(texts(root)).not.toContain('Later');
+  });
+});
+
+describe('Settings → Reminders', () => {
+  async function openSettings(opts: Parameters<typeof open>[0] = {}) {
+    const opened = await open({
+      ...opts,
+      setup: (s) => {
+        s.state.blocks = [block('block-1', 3, 18, 'accepted')];
+        opts.setup?.(s);
+      },
+    });
+    await tap(opened.root, 'Settings');
+    await flush();
+    return opened;
+  }
+
+  /** Picks `hour`:`minute` in the time field labelled `label`, as the phone's picker would. */
+  async function pickTime(root: Node, label: string, hour: number, minute = 0) {
+    await tap(root, label);
+    // The newest picker: on iOS an earlier one stays open until its Done.
+    const pickers = root.findAllByType('DateTimePicker' as never);
+    await act(async () => pickers[pickers.length - 1]!.props.onChange({ type: 'set' }, new Date(2026, 10, 2, hour, minute)));
+    await flush();
+  }
+
+  const switchOf = (root: Node) => root.find((n) => n.props.accessibilityLabel === 'Reminders' && n.props.onValueChange !== undefined);
+
+  it('shows the switch, quiet hours 22:00 to 08:00, and the daily limit', async () => {
+    const { root } = await openSettings();
+    expect(switchOf(root).props.value).toBe(true);
+    expect(texts(root)).toEqual(expect.arrayContaining(['Quiet hours', '22:00', '08:00', "At most 4 reminders a day. Those that don't fit wait in the inbox."]));
+    expect(texts(root)).not.toContain(PHONE_NOTIFICATIONS_OFF);
+  });
+
+  it('the switch turns reminders off: saved, and the phone drops every reminder', async () => {
+    const { server, phone, root } = await openSettings();
+    expect(phone.state.scheduled).toHaveLength(2);
+    await act(async () => switchOf(root).props.onValueChange(false));
+    await flush();
+    expect(server.state.reminders.settings.enabled).toBe(false);
+    expect(phone.state.scheduled).toEqual([]);
+    expect(texts(root)).not.toContain('Quiet hours');
+
+    await act(async () => switchOf(root).props.onValueChange(true));
+    await flush();
+    expect(phone.state.scheduled).toHaveLength(2);
+  });
+
+  it('changes quiet hours, saves them, and re-syncs the phone', async () => {
+    const { server, root } = await openSettings();
+    const gets = () => server.state.calls.filter((c) => c.path === '/api/reminders').length;
+    const before = gets();
+    await pickTime(root, 'Quiet hours start', 23, 30);
+    expect(server.state.reminders.settings.quietStart).toBe('23:30');
+    expect(texts(root)).toContain('23:30');
+    await pickTime(root, 'Quiet hours end', 7);
+    expect(server.state.reminders.settings.quietEnd).toBe('07:00');
+    expect(gets()).toBeGreaterThan(before);
+  });
+
+  it('refuses quiet hours that start and end at the same time', async () => {
+    const { server, root } = await openSettings();
+    await pickTime(root, 'Quiet hours end', 22);
+    expect(texts(root)).toContain(SAME_QUIET_HOURS);
+    expect(server.state.reminders.settings.quietEnd).toBe('08:00');
+    expect(server.state.calls.some((c) => c.method === 'PUT' && c.path === '/api/reminders/settings')).toBe(false);
+  });
+
+  it('says when the phone refuses notifications, and opens the phone settings', async () => {
+    const openPhoneSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+    const { root } = await openSettings({ permission: 'denied' });
+    expect(texts(root)).toContain(PHONE_NOTIFICATIONS_OFF);
+    await press(root, 'Open phone settings');
+    expect(openPhoneSettings).toHaveBeenCalled();
+    openPhoneSettings.mockRestore();
+  });
+
+  it('What Cue keeps says what it keeps for reminders', async () => {
+    const { root } = await openSettings();
+    await press(root, 'What Cue keeps');
+    await flush();
+    expect(texts(root)).toContain('Cue keeps your quiet hours and which reminders you answered or dismissed.');
   });
 });
