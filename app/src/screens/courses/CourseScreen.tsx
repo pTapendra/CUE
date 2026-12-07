@@ -217,6 +217,10 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
             reload();
           }}
           onClose={() => setAdding(false)}
+          onOpenSettings={() => {
+            setAdding(false);
+            navigation.navigate('Settings');
+          }}
         />
       ) : null}
 

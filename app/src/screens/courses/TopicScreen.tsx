@@ -121,6 +121,10 @@ export function TopicScreen({ navigation, route }: RootScreenProps<'Topic'>) {
           }}
           onDelete={sheet.material ? () => topic.deleteMaterial(sheet.material!.id) : undefined}
           onClose={() => setSheet(null)}
+          onOpenSettings={() => {
+            setSheet(null);
+            navigation.navigate('Settings');
+          }}
         />
       ) : null}
     </View>

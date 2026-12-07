@@ -2,7 +2,7 @@ import type { Material, QuizScope } from '../src/api/types';
 import { clampCount, groupByTopic, materialLabel, preselected, progressLabel, resultLines, scoreLabel, selectable } from '../src/viewmodels/quiz';
 
 function material(fields: Partial<Material> & Pick<Material, 'id' | 'topicId'>): Material {
-  return { note: 'A note', slideName: null, slidePages: null, littleText: false, examId: null, examTitle: null, updatedAt: 'x', ...fields };
+  return { note: 'A note', slideName: null, slidePages: null, littleText: false, source: 'upload', examId: null, examTitle: null, updatedAt: 'x', ...fields };
 }
 
 const all = [

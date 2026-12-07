@@ -27,6 +27,7 @@ function material(fields: Partial<Material>): Material {
     slideName: null,
     slidePages: null,
     littleText: false,
+    source: 'upload',
     examId: null,
     examTitle: null,
     updatedAt: 'x',

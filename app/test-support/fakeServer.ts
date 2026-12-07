@@ -1,7 +1,7 @@
-import type { ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
+import type { CanvasFile, ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
 
 export type FakeTopic = { id: string; courseId: string; name: string };
-export type FakeMaterial = Material & { slideText: string | null };
+export type FakeMaterial = Material & { slideText: string | null; canvasFileId?: string };
 
 export type FakeQuestion = { id: string; prompt: string; options: string[]; correctIndex: number; topicName: string; explanation: string; quote: string };
 
@@ -59,6 +59,12 @@ export function fakeServer() {
     materials: [] as FakeMaterial[],
     /** How an uploaded slide file reads: its name and pages, whether it has little text, or a refusal. */
     upload: { name: 'slides.pdf', pages: 3, littleText: false, text: 'Slide text', refuse: null as { status: number; error: string; message: string } | null },
+    /** The course's files in Canvas; `refuse` turns an import of a file into that error; `listFail` refuses the list. */
+    canvas: {
+      files: [] as Omit<CanvasFile, 'alreadyAdded'>[],
+      refuse: {} as Record<string, { error: string; message: string }>,
+      listFail: null as { status: number; error: string; message: string } | null,
+    },
     /** The quiz POST /api/quizzes makes; `fail` refuses it instead. Answers and flags are recorded. */
     quiz: {
       generator: 'claude' as 'claude' | 'offline',
@@ -78,11 +84,12 @@ export function fakeServer() {
   function summary(m: FakeMaterial): Material {
     const rest: Material & { slideText?: string | null } = { ...m };
     delete rest.slideText;
+    delete (rest as FakeMaterial).canvasFileId;
     return { ...rest, examTitle: m.examId ? (state.items.find((i) => i.id === m.examId)?.title ?? null) : null };
   }
 
   /** Topics and material, as the real server answers them (only what the app uses). */
-  function materialRoute(method: string, path: string, body: any): { status: number; body?: unknown } | null {
+  function materialRoute(method: string, path: string, body: any, query: Record<string, string> = {}): { status: number; body?: unknown } | null {
     let m: RegExpExecArray | null;
     if ((m = /^\/api\/courses\/([^/]+)\/topics$/.exec(path))) {
       const courseId = m[1]!;
@@ -118,6 +125,43 @@ export function fakeServer() {
       state.materials = state.materials.filter((x) => x.topicId !== topic.id);
       return { status: 204 };
     }
+    if ((m = /^\/api\/courses\/([^/]+)\/canvas-files$/.exec(path))) {
+      if (state.canvas.listFail) return { status: state.canvas.listFail.status, body: { error: state.canvas.listFail.error, message: state.canvas.listFail.message } };
+      const topicId = query.topicId ?? null;
+      const imported = new Set(state.materials.filter((x) => x.topicId === topicId && x.canvasFileId).map((x) => x.canvasFileId));
+      return { status: 200, body: { files: state.canvas.files.map((f) => ({ ...f, alreadyAdded: imported.has(f.id) })) } };
+    }
+    if (path === '/api/materials/import' && method === 'POST') {
+      let topicId: string = body.topicId;
+      const results = (body.canvasFileIds as string[]).map((fileId) => {
+        const refusal = state.canvas.refuse[fileId];
+        const f = state.canvas.files.find((x) => x.id === fileId);
+        if (refusal || !f) return { canvasFileId: fileId, material: null, warning: null, error: refusal ?? { error: 'canvas_file_gone', message: 'This file is no longer in Canvas.' } };
+        if (!topicId) {
+          const found = state.topics.find((t) => t.courseId === body.courseId && t.name.toLowerCase() === body.topicName.toLowerCase());
+          const topic = found ?? { id: `topic-${nextId++}`, courseId: body.courseId, name: body.topicName };
+          if (!found) state.topics.push(topic);
+          topicId = topic.id;
+        }
+        const material: FakeMaterial = {
+          id: `material-${nextId++}`,
+          topicId,
+          note: body.note?.trim() ? body.note.trim() : null,
+          slideName: f.name,
+          slidePages: 2,
+          littleText: false,
+          source: 'canvas',
+          canvasFileId: f.id,
+          examId: body.examId || null,
+          examTitle: null,
+          updatedAt: 'x',
+          slideText: `Text of ${f.name}`,
+        };
+        state.materials.push(material);
+        return { canvasFileId: fileId, material: summary(material), warning: null, error: null };
+      });
+      return { status: 200, body: { results } };
+    }
     if (path === '/api/materials' || /^\/api\/materials\/[^/]+$/.test(path)) {
       const id = path.split('/')[3];
       const saved = id ? state.materials.find((x) => x.id === id) : undefined;
@@ -145,6 +189,10 @@ export function fakeServer() {
           : saved
             ? { slideName: saved.slideName, slidePages: saved.slidePages, littleText: saved.littleText, slideText: saved.slideText }
             : { slideName: null, slidePages: null, littleText: false, slideText: null };
+      const fromCanvas = body.canvasFileId ? state.canvas.files.find((f) => f.id === body.canvasFileId) : undefined;
+      const canvasSlides = fromCanvas
+        ? { slideName: fromCanvas.name, slidePages: 2, littleText: false, slideText: `Text of ${fromCanvas.name}`, source: 'canvas' as const }
+        : null;
       const material: FakeMaterial = {
         id: saved?.id ?? `material-${nextId++}`,
         topicId,
@@ -152,7 +200,9 @@ export function fakeServer() {
         examId: body.examId || null,
         examTitle: null,
         updatedAt: 'x',
+        source: file || body.removeSlides ? 'upload' : (saved?.source ?? 'upload'),
         ...slides,
+        ...canvasSlides,
       };
       if (saved) state.materials[state.materials.indexOf(saved)] = material;
       else state.materials.push(material);
@@ -363,7 +413,7 @@ export function fakeServer() {
     let material: ReturnType<typeof materialRoute> = null;
     if (switched && auth !== null && auth !== `Bearer ${state.switchToken}`) {
       result = { status: 401, body: { error: 'unauthorized', message: 'x' } };
-    } else if ((material = materialRoute(method, url.pathname, body) ?? quizRoute(method, url.pathname) ?? answer(url.pathname, body))) {
+    } else if ((material = materialRoute(method, url.pathname, body, Object.fromEntries(url.searchParams)) ?? quizRoute(method, url.pathname) ?? answer(url.pathname, body))) {
       result = material;
     } else if (method === 'POST' && block) {
       const found = state.blocks.find((k) => k.id === block[1]);

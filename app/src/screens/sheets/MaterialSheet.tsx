@@ -1,15 +1,18 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import type { Course, Material, TopicSummary } from '../../api/types';
 import { Button, ErrorBanner } from '../../ui/kit';
 import { radius, space, type, useTokens } from '../../ui/tokens';
+import { EACH_OWN } from '../../viewmodels/canvasImport';
 import { noCourseLine, NOTE_MAX, type ExamChoice } from '../../viewmodels/topics';
 import { useMaterialForm } from '../../viewmodels/useMaterialForm';
+import { CanvasFilesSheet } from './CanvasFilesSheet';
 
 /**
  * Add or edit one piece of study material: its topic, a note, a slide file (PDF or PowerPoint) and the exam
- * it is for. `material` is null when adding; `topicId` presets the topic when adding from a topic.
+ * it is for. `material` is null when adding; `topicId` presets the topic when adding from a topic. For a
+ * course from Canvas, slides can also be imported from the course's files in Canvas.
  */
 export function MaterialSheet({
   course,
@@ -21,6 +24,7 @@ export function MaterialSheet({
   onSaved,
   onDelete,
   onClose,
+  onOpenSettings,
 }: {
   course: Course;
   topics: Pick<TopicSummary, 'id' | 'name'>[];
@@ -32,8 +36,11 @@ export function MaterialSheet({
   onSaved: (warning: string | null) => void;
   onDelete?: () => Promise<boolean>;
   onClose: () => void;
+  /** Closes the sheet and opens Settings, where Canvas is connected again. */
+  onOpenSettings?: () => void;
 }) {
   const { colors } = useTokens();
+  const [importing, setImporting] = useState(false);
   const form = useMaterialForm({ courseId: course.id, material, topicId: topicId ?? null, examId: examId ?? null, exams, onSaved });
   const newTopic = 'newName' in form.topic;
 
@@ -88,31 +95,49 @@ export function MaterialSheet({
                 ) : null}
               </View>
 
-              <View style={styles.group}>
-                {label('Note')}
-                <TextInput
-                  accessibilityLabel="Note"
-                  value={form.note}
-                  onChangeText={form.setNote}
-                  placeholder="In your own words"
-                  placeholderTextColor={colors.text3}
-                  multiline
-                  textAlignVertical="top"
-                  style={[...input, styles.note]}
-                />
-                {form.noteTooLong ? (
-                  <Text style={[type.bodyStrong, { color: colors.danger }]}>{`Notes are at most ${NOTE_MAX.toLocaleString('en-US')} characters.`}</Text>
-                ) : null}
-              </View>
+              {form.several ? (
+                <View style={styles.group}>
+                  {label('Note')}
+                  <Text style={[type.body, { color: colors.text2 }]}>{EACH_OWN}</Text>
+                </View>
+              ) : (
+                <View style={styles.group}>
+                  {label('Note')}
+                  <TextInput
+                    accessibilityLabel="Note"
+                    value={form.note}
+                    onChangeText={form.setNote}
+                    placeholder="In your own words"
+                    placeholderTextColor={colors.text3}
+                    multiline
+                    textAlignVertical="top"
+                    style={[...input, styles.note]}
+                  />
+                  {form.noteTooLong ? (
+                    <Text style={[type.bodyStrong, { color: colors.danger }]}>{`Notes are at most ${NOTE_MAX.toLocaleString('en-US')} characters.`}</Text>
+                  ) : null}
+                </View>
+              )}
 
               <View style={styles.group}>
                 {label('Slides')}
-                <Text style={[type.body, { color: colors.text2 }]}>
-                  {form.slideName ?? 'A PDF or PowerPoint file. Cue keeps only its text.'}
-                </Text>
+                {form.several ? (
+                  form.fromCanvas!.map((f) => (
+                    <Text key={f.id} style={[type.body, { color: colors.text }]}>
+                      {f.name}
+                    </Text>
+                  ))
+                ) : (
+                  <Text style={[type.body, { color: colors.text2 }]}>
+                    {form.slideName ?? 'A PDF or PowerPoint file. Cue keeps only its text.'}
+                  </Text>
+                )}
                 <View style={styles.chips}>
                   <Button title={form.slideName ? 'Replace file' : 'Choose file'} variant="secondary" onPress={form.choose} />
-                  {form.slideName ? <Button title="Remove slides" variant="plain" onPress={form.removeSlides} /> : null}
+                  {course.source === 'canvas' ? (
+                    <Button title="Import from Canvas" variant="secondary" onPress={() => setImporting(true)} />
+                  ) : null}
+                  {form.slideName || form.several ? <Button title="Remove slides" variant="plain" onPress={form.removeSlides} /> : null}
                   {form.canShowRead && form.readText === null ? (
                     <Button title="What Cue read" variant="plain" onPress={form.showRead} />
                   ) : null}
@@ -146,6 +171,7 @@ export function MaterialSheet({
               ) : null}
 
               <View style={styles.actions}>
+                {form.busyLabel ? <Text style={[type.body, { color: colors.text2 }]}>{form.busyLabel}</Text> : null}
                 <Button title="Save" busy={form.busy} disabled={!form.canSave} onPress={save} />
                 <Button title="Cancel" variant="secondary" onPress={onClose} />
                 {material && onDelete ? <Button title="Delete" variant="danger" onPress={confirmDelete} /> : null}
@@ -154,6 +180,26 @@ export function MaterialSheet({
           </KeyboardAvoidingView>
         </SafeAreaView>
       </SafeAreaProvider>
+      {importing ? (
+        <CanvasFilesSheet
+          courseId={course.id}
+          topicId={form.chosenTopicId}
+          max={form.importMax}
+          onPick={(files) => {
+            form.pickFromCanvas(files);
+            setImporting(false);
+          }}
+          onClose={() => setImporting(false)}
+          onOpenSettings={
+            onOpenSettings
+              ? () => {
+                  setImporting(false);
+                  onOpenSettings();
+                }
+              : undefined
+          }
+        />
+      ) : null}
     </Modal>
   );
 }

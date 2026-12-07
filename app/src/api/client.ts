@@ -1,8 +1,10 @@
 import type {
   AnswerMarked,
+  CanvasFile,
   CanvasLoginStart,
   ConnectionStatus,
   Course,
+  ImportResult,
   Item,
   ItemInput,
   ItemStatus,
@@ -65,6 +67,10 @@ export function friendlyMessage(err: unknown): string {
         return 'Some details are not valid. Please check and try again.';
       case 'unreadable_file':
       case 'file_too_large':
+      case 'already_added':
+      case 'canvas_file_locked':
+      case 'canvas_file_gone':
+      case 'not_canvas_course':
         return err.message;
       case 'topic_exists':
         return 'This course already has a topic with that name.';
@@ -286,6 +292,10 @@ export class ApiClient {
    * goes as a multipart upload, sent from the phone's copy of the file.
    */
   saveMaterial(id: string | null, input: MaterialInput) {
+    if (id && input.canvasFileId) {
+      const { topic, note, examId, canvasFileId } = input;
+      return this.call<MaterialSaved>('PATCH', `/api/materials/${id}`, { ...topic, note, examId, canvasFileId });
+    }
     const form = new FormData();
     if ('topicId' in input.topic) form.append('topicId', input.topic.topicId);
     else {
@@ -302,6 +312,18 @@ export class ApiClient {
       form.append('removeSlides', '1');
     }
     return this.call<MaterialSaved>(id ? 'PATCH' : 'POST', id ? `/api/materials/${id}` : '/api/materials', form);
+  }
+
+  /** The course's files in Canvas that Cue can import; `topicId` marks the ones that topic already has. */
+  canvasFiles(courseId: string, topicId: string | null) {
+    const query = topicId ? `?topicId=${encodeURIComponent(topicId)}` : '';
+    return this.call<{ files: CanvasFile[] }>('GET', `/api/courses/${courseId}/canvas-files${query}`);
+  }
+
+  /** Adds each Canvas file as its own material; a note goes only with a single file. */
+  importMaterial(input: { topic: MaterialInput['topic']; examId: string | null; note: string | null; canvasFileIds: string[] }) {
+    const { topic, ...rest } = input;
+    return this.call<{ results: ImportResult[] }>('POST', '/api/materials/import', { ...topic, ...rest });
   }
 
   startQuiz(input: { courseId: string; examId: string | null; materialIds: string[]; count: number }) {

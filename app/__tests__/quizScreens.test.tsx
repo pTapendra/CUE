@@ -70,6 +70,7 @@ async function openCourse(setup?: (server: Server) => void) {
     slideName: null,
     slidePages: null,
     littleText: false,
+    source: 'upload' as const,
     examId,
     examTitle: null,
     updatedAt: 'x',

@@ -173,8 +173,8 @@ describe('A topic', () => {
       { id: 't-test', courseId: 'c-se', name: 'Testing' },
     ];
     s.state.materials = [
-      { id: 'm1', topicId: 't-uml', note: 'Class diagrams show structure.', slideName: null, slidePages: null, littleText: false, examId: 'mid', examTitle: null, updatedAt: 'x', slideText: null },
-      { id: 'm2', topicId: 't-uml', note: null, slideName: 'scan.pdf', slidePages: 4, littleText: true, examId: null, examTitle: null, updatedAt: 'x', slideText: '' },
+      { id: 'm1', topicId: 't-uml', note: 'Class diagrams show structure.', slideName: null, slidePages: null, littleText: false, source: 'upload', examId: 'mid', examTitle: null, updatedAt: 'x', slideText: null },
+      { id: 'm2', topicId: 't-uml', note: null, slideName: 'scan.pdf', slidePages: 4, littleText: true, source: 'upload', examId: null, examTitle: null, updatedAt: 'x', slideText: '' },
     ];
   }
 

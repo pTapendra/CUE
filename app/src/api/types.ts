@@ -177,6 +177,8 @@ export interface Material {
   slidePages: number | null;
   /** Cue found little text in the slides (R5's warning applies). */
   littleText: boolean;
+  /** "canvas" when the slides were imported from Canvas. */
+  source: 'upload' | 'canvas';
   examId: string | null;
   examTitle: string | null;
   updatedAt: string;
@@ -202,12 +204,35 @@ export interface SlidePick {
   bytes?: () => Promise<Uint8Array>;
 }
 
-/** What the material sheet saves. `slides`: a new file, `null` to remove the slides, left out to keep them. */
+/**
+ * What the material sheet saves. `slides`: a new file, `null` to remove the slides, left out to keep them.
+ * `canvasFileId` replaces the slides with a file from Canvas instead.
+ */
 export interface MaterialInput {
   topic: { topicId: string } | { courseId: string; topicName: string };
   note: string;
   examId: string | null;
   slides?: SlidePick | null;
+  canvasFileId?: string;
+}
+
+/** A PDF or PowerPoint file of a Canvas course that Cue can import. `foundIn` is "Files" or a module's name. */
+export interface CanvasFile {
+  id: string;
+  name: string;
+  size: number;
+  updatedAt: string | null;
+  foundIn: string;
+  /** The topic already has this file. */
+  alreadyAdded: boolean;
+}
+
+/** One file of an import: the material made, or why it couldn't be. */
+export interface ImportResult {
+  canvasFileId: string;
+  material: Material | null;
+  warning: string | null;
+  error: { error: string; message: string } | null;
 }
 
 /** Where a quiz was started from; it decides what is preselected and, for an exam, what can be chosen. */
