@@ -3,8 +3,10 @@ import multer from "multer";
 import { z } from "zod";
 import { AccountNotLinkedError, type AccountService, type CurrentDevice } from "../accounts/AccountService.js";
 import { CanvasLoginRefusedError } from "../canvas/CanvasLogin.js";
-import { CanvasAuthError, CanvasUnavailableError } from "../canvas/CanvasClient.js";
+import { CanvasAuthError, CanvasUnavailableError, FileTooLargeError } from "../canvas/CanvasClient.js";
 import {
+  CanvasFileGoneError,
+  CanvasFileLockedError,
   CanvasNotConnectedError,
   InvalidCanvasUrlError,
   LoginExpiredError,
@@ -12,8 +14,15 @@ import {
   SyncExpiredError,
   type CanvasReaderService,
 } from "../canvasReader/CanvasReaderService.js";
-import { InvalidMaterialError, TopicExistsError, type MaterialService } from "../materials/MaterialService.js";
+import { AlreadyAddedError } from "../materials/MaterialRepository.js";
+import {
+  InvalidMaterialError,
+  TopicExistsError,
+  type MaterialService,
+  type TopicChoice,
+} from "../materials/MaterialService.js";
 import { MAX_SLIDE_BYTES, UnreadableFileError } from "../materials/slides.js";
+import type { MaterialSaved } from "../materials/types.js";
 import { isValidTimeZone } from "../planner/time.js";
 import {
   AlreadyAnsweredError,
@@ -24,7 +33,7 @@ import {
   type QuizService,
 } from "../quiz/QuizService.js";
 import type { PlannerService } from "../planner/PlannerService.js";
-import { BlockMoveError, InvalidItemError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
+import { BlockMoveError, InvalidItemError, NotCanvasCourseError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 
 export interface Services {
   accounts: AccountService;
@@ -60,6 +69,11 @@ const studyWindow = z
   });
 
 const kind = z.enum(["assignment", "exam", "event"]);
+
+/** A Canvas ID as Canvas writes it in addresses: digits, or a global ID with a tilde. */
+const canvasId = z.string().regex(/^[0-9]{1,20}(~[0-9]{1,20})?$/, "must be a Canvas file ID");
+/** Files in one import. */
+export const MAX_IMPORT = 5;
 
 const schemas = {
   connect: z.object({ baseUrl: z.string().min(1).max(200), token: z.string().min(10).max(500) }),
@@ -125,8 +139,31 @@ const schemas = {
     note: z.string().max(20_000).nullable().optional(),
     examId: z.string().uuid().nullable().optional(),
     removeSlides: z.union([z.literal("1"), z.literal(true)]).optional(),
+    canvasFileId: canvasId.optional(),
   }),
+  importMaterial: z
+    .object({
+      topicId: z.string().uuid().optional(),
+      courseId: z.string().uuid().optional(),
+      topicName: z.string().max(200).optional(),
+      note: z.string().max(20_000).nullable().optional(),
+      examId: z.string().uuid().nullable().optional(),
+      canvasFileIds: z.array(canvasId).min(1).max(MAX_IMPORT),
+    })
+    .refine((m) => (m.topicId !== undefined) !== (m.courseId !== undefined && m.topicName !== undefined), {
+      message: "give topicId, or courseId and topicName",
+    })
+    .refine((m) => new Set(m.canvasFileIds).size === m.canvasFileIds.length, { message: "canvasFileIds: each file once" })
+    .refine((m) => !m.note || m.canvasFileIds.length === 1, { message: "note: only with one file" }),
 };
+
+/** One file of an import: the material made, or why it couldn't be. */
+interface ImportResult {
+  canvasFileId: string;
+  material: MaterialSaved["material"] | null;
+  warning: string | null;
+  error: { error: string; message: string } | null;
+}
 
 const quizRequest = (maxPerQuiz: number) =>
   z.object({
@@ -353,10 +390,71 @@ export function createApp(s: Services, opts: AppOptions = {}) {
   });
 
   api.patch("/materials/:id", slideUpload, async (req, res) => {
-    const { removeSlides, ...changes } = schemas.editMaterial.parse(formFields(req.body));
-    if (req.file && removeSlides) throw new InvalidMaterialError("Send a new slide file or removeSlides, not both");
+    const studentId = sid(req);
+    const id = String(req.params.id);
+    const { removeSlides, canvasFileId, ...changes } = schemas.editMaterial.parse(formFields(req.body));
+    if ([req.file, removeSlides, canvasFileId].filter(Boolean).length > 1) {
+      throw new InvalidMaterialError("Send one of a new slide file, a Canvas file or removeSlides");
+    }
+    if (canvasFileId) {
+      const place = s.materials.materialPlace(studentId, id);
+      const topicId = changes.topicId ?? place.topicId;
+      if (s.materials.importTarget(studentId, { topicId }, null).imported.has(canvasFileId)) throw new AlreadyAddedError();
+      const { slides, canvas } = await readCanvasFile(studentId, place.courseId, canvasFileId);
+      res.json(s.materials.updateMaterial(studentId, id, { ...changes, slides, canvas }));
+      return;
+    }
     const slides = req.file ? await s.materials.readSlideFile(req.file.originalname, req.file.buffer) : removeSlides ? null : undefined;
-    res.json(s.materials.updateMaterial(sid(req), String(req.params.id), { ...changes, ...(slides !== undefined ? { slides } : {}) }));
+    res.json(s.materials.updateMaterial(studentId, id, { ...changes, ...(slides !== undefined ? { slides } : {}) }));
+  });
+
+  // --- Import from Canvas ---
+  /** Reads a Canvas file and its text, for new material or to replace a material's slides. */
+  async function readCanvasFile(studentId: string, courseId: string, fileId: string) {
+    const file = await s.canvasReader.downloadCourseFile(studentId, courseId, fileId);
+    const slides = await s.materials.readSlideFile(file.name, file.bytes);
+    return { slides, canvas: { fileId: file.id, updatedAt: file.updatedAt } };
+  }
+
+  api.get("/courses/:courseId/canvas-files", async (req, res) => {
+    const studentId = sid(req);
+    const courseId = String(req.params.courseId);
+    s.schedule.canvasCourseId(studentId, courseId);
+    let imported = new Set<string>();
+    if (typeof req.query.topicId === "string" && req.query.topicId !== "") {
+      const topicId = req.query.topicId;
+      if (s.materials.topicCourse(studentId, topicId) !== courseId) throw new NotFoundError("Topic");
+      imported = s.materials.importTarget(studentId, { topicId }, null).imported;
+    }
+    const files = await s.canvasReader.listCourseFiles(studentId, courseId);
+    res.json({ files: files.map((f) => ({ ...f, alreadyAdded: imported.has(f.id) })) });
+  });
+
+  api.post("/materials/import", async (req, res) => {
+    const studentId = sid(req);
+    const body = schemas.importMaterial.parse(req.body);
+    const examId = body.examId ?? null;
+    const choice: TopicChoice = body.topicId !== undefined ? { topicId: body.topicId } : { courseId: body.courseId!, topicName: body.topicName! };
+    // Everything is checked before Canvas is asked for anything.
+    const target = s.materials.importTarget(studentId, choice, examId);
+    s.schedule.canvasCourseId(studentId, target.courseId);
+    const results: ImportResult[] = [];
+    for (const fileId of body.canvasFileIds) {
+      try {
+        if (target.imported.has(fileId)) throw new AlreadyAddedError();
+        const { slides, canvas } = await readCanvasFile(studentId, target.courseId, fileId);
+        const saved = s.materials.addMaterial(studentId, { topic: choice, note: body.note ?? null, examId, slides, canvas });
+        results.push({ canvasFileId: fileId, material: saved.material, warning: saved.warning, error: null });
+      } catch (err) {
+        // A rejected token or a lost connection stops the import; the student must connect again.
+        if (err instanceof CanvasAuthError || err instanceof CanvasNotConnectedError) throw err;
+        const [, error, message] = describe(err);
+        if (error === "server_error") console.error(err);
+        const shown = error === "canvas_unavailable" ? "Canvas is not responding right now. Try again later." : message;
+        results.push({ canvasFileId: fileId, material: null, warning: null, error: { error, message: shown } });
+      }
+    }
+    res.json({ results });
   });
 
   api.delete("/materials/:id", (req, res) => {
@@ -404,6 +502,11 @@ function describe(err: unknown): [number, string, string] {
     return [400, "invalid_request", "Send one slide file, in the field named slides"];
   }
   if (err instanceof UnreadableFileError) return [400, "unreadable_file", err.message];
+  if (err instanceof FileTooLargeError) return [413, "file_too_large", "This file is too large. Cue reads slide files up to 25 MB."];
+  if (err instanceof AlreadyAddedError) return [409, "already_added", err.message];
+  if (err instanceof NotCanvasCourseError) return [400, "not_canvas_course", err.message];
+  if (err instanceof CanvasFileLockedError) return [409, "canvas_file_locked", "This file is locked in Canvas, so Cue can't read it."];
+  if (err instanceof CanvasFileGoneError) return [404, "canvas_file_gone", err.message + "."];
   if (err instanceof InvalidItemError) return [400, "invalid_request", err.message];
   if (err instanceof NotFoundError) return [404, "not_found", err.message];
   if (err instanceof InvalidMaterialError) return [400, "invalid_request", err.message];

@@ -45,19 +45,36 @@ export function hasLittleText(text: string, pages: number): boolean {
 /** Where new material goes: an existing topic, or a topic of the course by name (made when it doesn't exist). */
 export type TopicChoice = { topicId: string } | { courseId: string; topicName: string };
 
+/** The Canvas file that imported slides came from. */
+export interface CanvasOrigin {
+  fileId: string;
+  updatedAt: string | null;
+}
+
 export interface NewMaterial {
   topic: TopicChoice;
   note: string | null;
   examId: string | null;
   slides: SlideFile | null;
+  /** Set when `slides` were imported from Canvas. */
+  canvas?: CanvasOrigin | null;
 }
 
-/** Only the fields given change. `slides: null` removes the slides. */
+/** Only the fields given change. `slides: null` removes the slides; new slides without `canvas` are an upload. */
 export interface MaterialChanges {
   topicId?: string;
   note?: string | null;
   examId?: string | null;
   slides?: SlideFile | null;
+  canvas?: CanvasOrigin | null;
+}
+
+/** Where an import goes, checked before anything is read from Canvas. `topicId` is null for a topic still to be made. */
+export interface ImportTarget {
+  courseId: string;
+  topicId: string | null;
+  /** Canvas files already in that topic. */
+  imported: Set<string>;
 }
 
 /** A material's text for a quiz, and where it belongs. */
@@ -143,6 +160,37 @@ export class MaterialService {
 
   // --- Material ---
 
+  /**
+   * Checks where imported material would go (the topic or course, and the exam) without making anything,
+   * and says which Canvas files the topic already has.
+   */
+  importTarget(studentId: string, choice: TopicChoice, examId: string | null): ImportTarget {
+    let courseId: string;
+    let topicId: string | null = null;
+    if ("topicId" in choice) {
+      const topic = this.findTopic(studentId, choice.topicId);
+      courseId = topic.courseId;
+      topicId = topic.id;
+    } else {
+      this.checkCourse(studentId, choice.courseId);
+      courseId = choice.courseId;
+      topicId = this.repo.findTopicByName(studentId, courseId, topicName(choice.topicName))?.id ?? null;
+    }
+    this.checkExam(studentId, examId, courseId);
+    return { courseId, topicId, imported: topicId ? this.repo.importedCanvasFiles(studentId, topicId) : new Set() };
+  }
+
+  /** The topic's course, for an import into it. */
+  topicCourse(studentId: string, topicId: string): string {
+    return this.findTopic(studentId, topicId).courseId;
+  }
+
+  /** The material's course and topic, for replacing its slides from Canvas. */
+  materialPlace(studentId: string, id: string): { courseId: string; topicId: string } {
+    const m = this.findMaterial(studentId, id);
+    return { courseId: this.findTopic(studentId, m.topicId).courseId, topicId: m.topicId };
+  }
+
   /** Every material of the course, for choosing what a quiz uses. */
   courseMaterial(studentId: string, courseId: string): MaterialSummary[] {
     this.checkCourse(studentId, courseId);
@@ -182,7 +230,7 @@ export class MaterialService {
       this.checkExam(studentId, v.examId, topic.courseId);
       const stored = this.repo.insertMaterial(
         studentId,
-        { topicId: topic.id, examId: v.examId, note, ...slideColumns(v.slides) },
+        { topicId: topic.id, examId: v.examId, note, ...slideColumns(v.slides, v.canvas ?? null) },
         this.stamp(),
       );
       return { material: this.summary(studentId, stored), warning: warningFor(v.slides) };
@@ -197,8 +245,15 @@ export class MaterialService {
     const note = "note" in v ? noteText(v.note ?? null) : saved.note;
     const slides: SlideColumns =
       v.slides === undefined
-        ? { slideName: saved.slideName, slideText: saved.slideText, slidePages: saved.slidePages, littleText: saved.littleText }
-        : slideColumns(v.slides);
+        ? {
+            slideName: saved.slideName,
+            slideText: saved.slideText,
+            slidePages: saved.slidePages,
+            littleText: saved.littleText,
+            canvasFileId: saved.canvasFileId,
+            canvasUpdatedAt: saved.canvasUpdatedAt,
+          }
+        : slideColumns(v.slides, v.canvas ?? null);
     if (note === null && slides.slideName === null) {
       throw new InvalidMaterialError("Material needs a note or a slide file; delete it instead");
     }
@@ -257,6 +312,7 @@ export class MaterialService {
       slideName: m.slideName,
       slidePages: m.slidePages,
       littleText: m.littleText,
+      source: m.canvasFileId ? "canvas" : "upload",
       examId: m.examId,
       examTitle: exam?.title ?? null,
       updatedAt: m.updatedAt,
@@ -289,9 +345,16 @@ function noteText(raw: string | null): string | null {
   return note.length === 0 ? null : note;
 }
 
-function slideColumns(slides: SlideFile | null): SlideColumns {
-  if (!slides) return { slideName: null, slideText: null, slidePages: null, littleText: false };
-  return { slideName: slides.name, slideText: slides.text, slidePages: slides.pages, littleText: hasLittleText(slides.text, slides.pages) };
+function slideColumns(slides: SlideFile | null, canvas: CanvasOrigin | null): SlideColumns {
+  if (!slides) return { slideName: null, slideText: null, slidePages: null, littleText: false, canvasFileId: null, canvasUpdatedAt: null };
+  return {
+    slideName: slides.name,
+    slideText: slides.text,
+    slidePages: slides.pages,
+    littleText: hasLittleText(slides.text, slides.pages),
+    canvasFileId: canvas?.fileId ?? null,
+    canvasUpdatedAt: canvas?.updatedAt ?? null,
+  };
 }
 
 function warningFor(slides: SlideFile | null): string | null {

@@ -22,6 +22,8 @@ export interface MaterialSummary {
   slideName: string | null;
   slidePages: number | null;
   littleText: boolean;
+  /** Where the slides came from: "canvas" when imported, otherwise "upload" (also for a note alone). */
+  source: "upload" | "canvas";
   examId: string | null;
   examTitle: string | null;
   updatedAt: string;

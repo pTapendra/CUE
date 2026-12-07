@@ -10,6 +10,7 @@ import {
   type CanvasFile,
 } from "../canvas/CanvasClient.js";
 import { SLIDE_TYPES } from "../canvas/HttpCanvasClient.js";
+import { MAX_SLIDE_BYTES } from "../materials/slides.js";
 import { CanvasLoginRefusedError, type CanvasLogin } from "../canvas/CanvasLogin.js";
 import { decrypt, encrypt } from "../crypto.js";
 import type { CanvasSyncCounts, ScheduleService } from "../schedule/ScheduleService.js";
@@ -84,8 +85,6 @@ export interface DownloadedFile {
   bytes: Uint8Array;
 }
 
-/** Cue reads slide files up to this size, uploaded or imported. */
-export const MAX_SLIDE_BYTES = 25 * 1024 * 1024;
 /** Module reads run this many at a time, for at most this many files. */
 const CONCURRENCY = 4;
 const MAX_MODULE_FILES = 200;

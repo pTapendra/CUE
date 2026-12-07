@@ -57,7 +57,11 @@ CREATE INDEX IF NOT EXISTS items_by_due ON items (student_id, due_at);
 `;
 
 /** The version of a database made by the current code. */
-const LATEST = 7;
+const LATEST = 8;
+
+/** Takes a fresh database back to before migration 8: materials without where their slides came from. */
+const BEFORE_8 = `DROP INDEX materials_canvas_file; ALTER TABLE materials DROP COLUMN canvas_updated_at;
+  ALTER TABLE materials DROP COLUMN canvas_file_id; ALTER TABLE materials DROP COLUMN source;`;
 
 describe("migrations", () => {
   it("upgrades a database created before the Planner and keeps its rows", () => {
@@ -95,7 +99,7 @@ describe("migrations", () => {
 
   it("adds the quiz and result tables to a database at version 5, keeping its material", () => {
     const db = openDb(":memory:");
-    db.exec("DROP TABLE topic_results; DROP TABLE quiz_questions; DROP TABLE quizzes;");
+    db.exec(BEFORE_8 + "DROP TABLE topic_results; DROP TABLE quiz_questions; DROP TABLE quizzes;");
     db.pragma("user_version = 5");
     const sid = new AccountRepository(db).create().studentId;
     const course = new ScheduleRepository(db).createManualCourse(sid, "Math", null);
@@ -107,6 +111,27 @@ describe("migrations", () => {
     expect(db.pragma("user_version", { simple: true })).toBe(LATEST);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('quizzes', 'quiz_questions', 'topic_results')").all()).toHaveLength(3);
     expect(db.prepare("SELECT note FROM materials").get()).toEqual({ note: "A note" });
+  });
+
+  it("marks material at version 7 as uploaded, and lets a topic import a Canvas file only once", () => {
+    const db = openDb(":memory:");
+    db.exec(BEFORE_8);
+    db.pragma("user_version = 7");
+    const sid = new AccountRepository(db).create().studentId;
+    const course = new ScheduleRepository(db).createManualCourse(sid, "Math", null);
+    db.prepare("INSERT INTO topics VALUES ('t1', ?, ?, 'Limits', 'x', 'x')").run(sid, course.id);
+    db.prepare("INSERT INTO materials (id, student_id, topic_id, note, created_at, updated_at) VALUES ('m1', ?, 't1', 'A note', 'x', 'x')").run(sid);
+
+    migrate(db);
+
+    expect(db.pragma("user_version", { simple: true })).toBe(LATEST);
+    expect(db.prepare("SELECT note, source, canvas_file_id FROM materials").get()).toEqual({ note: "A note", source: "upload", canvas_file_id: null });
+    const add = (id: string) =>
+      db
+        .prepare("INSERT INTO materials (id, student_id, topic_id, note, source, canvas_file_id, created_at, updated_at) VALUES (?, ?, 't1', 'n', 'canvas', '55', 'x', 'x')")
+        .run(id, sid);
+    add("m2");
+    expect(() => add("m3")).toThrow(/UNIQUE/);
   });
 
   it("runs each migration once", () => {

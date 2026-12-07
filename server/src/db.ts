@@ -183,6 +183,12 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX topic_results_by_topic ON topic_results (student_id, topic_id, answered_at);
   `,
+  `
+  ALTER TABLE materials ADD COLUMN source TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'canvas'));
+  ALTER TABLE materials ADD COLUMN canvas_file_id TEXT;
+  ALTER TABLE materials ADD COLUMN canvas_updated_at TEXT;
+  CREATE UNIQUE INDEX materials_canvas_file ON materials (topic_id, canvas_file_id) WHERE canvas_file_id IS NOT NULL;
+  `,
 ];
 
 /**
