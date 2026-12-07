@@ -182,6 +182,39 @@ describe('Today', () => {
     expect(statuses(server, 'item-stats')).toEqual(['in_progress']);
     expect(texts(root)).toContain('In progress');
     expect(texts(root)).not.toContain('Start');
+    expect(texts(root)).toEqual(expect.arrayContaining(['Done', 'Move', 'Stop']));
+  });
+
+  it('once started, Done marks the item done and Up next moves on; Undo puts it back In progress', async () => {
+    const { server, root } = await openToday((s) => {
+      aWeekOfWork(s);
+      s.state.items[0] = { ...statsExam(), status: 'in_progress' };
+    });
+
+    await press(root, 'Done');
+    await flush();
+    expect(statuses(server, 'item-stats')).toEqual(['done']);
+    expect(texts(root)).toContain('Marked done');
+    expect(texts(root)).not.toContain('Study for Stats midterm');
+
+    await press(root, 'Undo');
+    await flush();
+    expect(statuses(server, 'item-stats')).toEqual(['done', 'in_progress']);
+    expect(texts(root)).toContain('Study for Stats midterm');
+    expect(texts(root)).toContain('In progress');
+  });
+
+  it('once started, Stop puts the item back to Not started, and Start comes back', async () => {
+    const { server, root } = await openToday((s) => {
+      aWeekOfWork(s);
+      s.state.items[0] = { ...statsExam(), status: 'in_progress' };
+    });
+
+    await press(root, 'Stop');
+    await flush();
+    expect(statuses(server, 'item-stats')).toEqual(['not_started']);
+    expect(texts(root)).toContain('Start');
+    expect(texts(root)).not.toContain('Stop');
   });
 
   it("Move opens the block's sheet with its time picker, and moves the block to the time picked", async () => {

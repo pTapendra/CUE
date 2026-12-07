@@ -74,6 +74,14 @@ describe('pickUpNext', () => {
     expect(pickUpNext([ended], [], now)).toBeNull();
   });
 
+  it('skips a block under way for an item marked done, which the server keeps, and moves on to the next', () => {
+    const underWay = block({ id: 'under-way', itemId: 'finished', startsAt: iso(nov(2, 8, 30)) });
+    const next = block({ id: 'next', startsAt: iso(nov(3, 19)) });
+    const items = [item({ id: 'finished', dueAt: iso(nov(4)), status: 'done' }), item({ id: 'item-stats', dueAt: iso(nov(20)) })];
+    expect(pickUpNext([underWay, next], items, now)).toEqual({ kind: 'block', block: next });
+    expect(pickUpNext([underWay], items, now)).toEqual({ kind: 'plan' });
+  });
+
   it('counts the suggestions, and names the first, when nothing is accepted', () => {
     const second = block({ id: 'second', startsAt: iso(nov(5, 19)), state: 'proposed' });
     const first = block({ id: 'first', startsAt: iso(nov(3, 19)), state: 'proposed' });

@@ -135,6 +135,11 @@ export function TodayScreen({ navigation }: TabScreenProps<'Today'>) {
                 colorOf={colorOf}
                 started={(id) => vm.items.find((i) => i.id === id)?.status === 'in_progress'}
                 onStart={(block) => vm.setStatus(block.itemId, 'in_progress')}
+                onDone={(block) => {
+                  const item = vm.items.find((i) => i.id === block.itemId);
+                  if (item) markDone(item);
+                }}
+                onStop={(block) => vm.setStatus(block.itemId, 'not_started')}
                 onMove={setMoving}
                 onReview={(first) => openSchedule({ date: dayKey(new Date(first.startsAt)) })}
                 onPlan={() => navigation.navigate('StudyTimes')}
@@ -246,13 +251,18 @@ export function TodayScreen({ navigation }: TabScreenProps<'Today'>) {
   );
 }
 
-/** The next accepted study block, else the suggestions to review, else a prompt to plan. */
+/**
+ * The next accepted study block, else the suggestions to review, else a prompt to plan.
+ * A block offers Start; once its item is In progress, Done and Stop (back to Not started) instead.
+ */
 function UpNextCard({
   upNext,
   now,
   colorOf,
   started,
   onStart,
+  onDone,
+  onStop,
   onMove,
   onReview,
   onPlan,
@@ -263,6 +273,8 @@ function UpNextCard({
   /** Whether the item with this id is In progress. */
   started: (itemId: string) => boolean;
   onStart: (block: StudyBlock) => void;
+  onDone: (block: StudyBlock) => void;
+  onStop: (block: StudyBlock) => void;
   onMove: (block: StudyBlock) => void;
   onReview: (first: StudyBlock) => void;
   onPlan: () => void;
@@ -281,8 +293,13 @@ function UpNextCard({
           <Text style={[type.body, { color: course.text }]}>{blockMeta(block, now)}</Text>
           {inProgress ? <Tag label="In progress" tone="ok" /> : null}
           <View style={styles.cardActions}>
-            {inProgress ? null : <Button title="Start" onPress={() => onStart(block)} />}
+            {inProgress ? (
+              <Button title="Done" onPress={() => onDone(block)} />
+            ) : (
+              <Button title="Start" onPress={() => onStart(block)} />
+            )}
             <Button title="Move" variant="secondary" onPress={() => onMove(block)} />
+            {inProgress ? <Button title="Stop" variant="plain" onPress={() => onStop(block)} /> : null}
           </View>
         </View>
       </Card>

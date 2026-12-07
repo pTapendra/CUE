@@ -24,9 +24,11 @@ function within(iso: string | null, from: Date, to: Date): iso is string {
 /**
  * The Up next card: the next accepted study block that hasn't ended (however far away); else the
  * suggestions, if any; else a prompt to plan when an assignment or exam not done is due within 30 days.
+ * Blocks for an item that is done are skipped: the server drops the future ones, but keeps one under way.
  */
 export function pickUpNext(blocks: StudyBlock[], items: Item[], now: Date): UpNext {
-  const upcoming = blocks.filter((b) => time(b.endsAt) > now.getTime()).sort(byStart);
+  const done = new Set(items.filter((i) => i.status === 'done').map((i) => i.id));
+  const upcoming = blocks.filter((b) => time(b.endsAt) > now.getTime() && !done.has(b.itemId)).sort(byStart);
   const accepted = upcoming.find((b) => b.state === 'accepted');
   if (accepted) return { kind: 'block', block: accepted };
 
