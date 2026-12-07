@@ -11,6 +11,7 @@ import { TopicScreen } from '../screens/courses/TopicScreen';
 import { TokenConnectScreen } from '../screens/connect/TokenConnectScreen';
 import { QuizScreen } from '../screens/quiz/QuizScreen';
 import { QuizSetupScreen } from '../screens/quiz/QuizSetupScreen';
+import { InboxScreen } from '../screens/inbox/InboxScreen';
 import { ReviewScreen } from '../screens/review/ReviewScreen';
 import { ScheduleScreen } from '../screens/schedule/ScheduleScreen';
 import { SettingsScreen } from '../screens/settings/SettingsScreen';
@@ -21,6 +22,7 @@ import { WelcomeScreen } from '../screens/welcome/WelcomeScreen';
 import type { IoniconName } from '../ui/kit';
 import { useTokens } from '../ui/tokens';
 import { backToTabs } from './actions';
+import { navigationRef } from './navigationRef';
 import { type Startup, StartupContext, useStartup } from './startup';
 import type { RootScreenProps, RootStackParamList, TabParamList, TabScreenProps } from './types';
 
@@ -61,7 +63,7 @@ export function RootNavigator({ initialRouteName, startup }: { initialRouteName:
 
   return (
     <StartupContext.Provider value={startup}>
-      <NavigationContainer theme={theme}>
+      <NavigationContainer ref={navigationRef} theme={theme}>
         <Stack.Navigator initialRouteName={initialRouteName} screenOptions={{ headerShown: false }}>
           <Stack.Screen name="Welcome" component={WelcomeScreen} />
           <Stack.Screen name="Tabs" component={TabsNavigator} />
@@ -69,6 +71,7 @@ export function RootNavigator({ initialRouteName, startup }: { initialRouteName:
           <Stack.Screen name="Topic" component={TopicRoute} />
           <Stack.Screen name="StudyTimes" component={StudyTimesRoute} />
           <Stack.Screen name="WhatCueKeeps" component={WhatCueKeepsRoute} />
+          <Stack.Screen name="Inbox" component={InboxRoute} />
           <Stack.Group screenOptions={{ presentation: 'fullScreenModal' }}>
             <Stack.Screen name="Review" component={ReviewRoute} />
             <Stack.Screen name="TokenConnect" component={TokenConnectRoute} />
@@ -192,6 +195,14 @@ function StudyTimesRoute(props: RootScreenProps<'StudyTimes'>) {
   return (
     <Page>
       <StudyTimesScreen {...props} />
+    </Page>
+  );
+}
+
+function InboxRoute(props: RootScreenProps<'Inbox'>) {
+  return (
+    <Page>
+      <InboxScreen {...props} />
     </Page>
   );
 }

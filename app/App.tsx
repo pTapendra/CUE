@@ -7,6 +7,9 @@ import { ApiClient, friendlyMessage } from './src/api/client';
 import { SERVER_URL } from './src/config';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import type { Startup } from './src/navigation/startup';
+import { ExpoLocalNotifier } from './src/notifications/ExpoLocalNotifier';
+import type { LocalNotifier } from './src/notifications/LocalNotifier';
+import { RemindersProvider } from './src/notifications/RemindersProvider';
 import { getOnboarded } from './src/prefs';
 import { syncTimeZone } from './src/timeZone';
 import { Button, ToastProvider } from './src/ui/kit';
@@ -14,20 +17,21 @@ import { space, type, useTokens } from './src/ui/tokens';
 
 type Started = { initialRoute: 'Welcome' | 'Tabs'; startup: Startup };
 
-export default function App({ client }: { client?: ApiClient }) {
+export default function App({ client, notifier }: { client?: ApiClient; notifier?: LocalNotifier }) {
   const api = useMemo(() => client ?? new ApiClient(SERVER_URL, AsyncStorage), [client]);
+  const phone = useMemo(() => notifier ?? new ExpoLocalNotifier(), [notifier]);
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ApiProvider client={api}>
         <ToastProvider>
-          <Root api={api} />
+          <Root api={api} notifier={phone} />
         </ToastProvider>
       </ApiProvider>
     </SafeAreaProvider>
   );
 }
 
-function Root({ api }: { api: ApiClient }) {
+function Root({ api, notifier }: { api: ApiClient; notifier: LocalNotifier }) {
   const { colors, dark } = useTokens();
   const [started, setStarted] = useState<Started | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
@@ -71,7 +75,9 @@ function Root({ api }: { api: ApiClient }) {
     <>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       {started ? (
-        <RootNavigator initialRouteName={started.initialRoute} startup={started.startup} />
+        <RemindersProvider notifier={notifier}>
+          <RootNavigator initialRouteName={started.initialRoute} startup={started.startup} />
+        </RemindersProvider>
       ) : (
         <SafeAreaView style={[styles.center, { backgroundColor: colors.bg }]}>
           {startError ? (

@@ -285,3 +285,44 @@ export interface QuizResult {
   answered: number;
   topics: { topicId: string; name: string; right: number; answered: number }[];
 }
+
+export type ReminderKind = 'start' | 'follow_up';
+/** Why a reminder is in the inbox only: quiet hours, the 4-a-day limit, or reminders turned off. */
+export type ReminderHeld = 'quiet' | 'limit' | 'off';
+
+/** A start reminder or a follow-up for one accepted study block, as the server plans it. */
+export interface Reminder {
+  id: string;
+  kind: ReminderKind;
+  /** When it is about: the block's start, or its end. */
+  dueAt: string;
+  /** When the phone shows it; null when it is in the inbox only. */
+  notifyAt: string | null;
+  held: ReminderHeld | null;
+  itemId: string;
+  itemTitle: string;
+  courseName: string | null;
+  itemStatus: ItemStatus;
+  /** Null once the block is gone. */
+  blockId: string | null;
+  blockStartsAt: string;
+  blockEndsAt: string;
+  blockIndex: number;
+  blockTotal: number;
+}
+
+export interface ReminderSettings {
+  enabled: boolean;
+  /** "HH:MM", local time. Quiet hours run from quietStart to quietEnd, and may cross midnight. */
+  quietStart: string;
+  quietEnd: string;
+  maxPerDay: number;
+}
+
+export interface ReminderList {
+  settings: ReminderSettings;
+  /** What the phone should have scheduled: the next 14 days. */
+  schedule: Reminder[];
+  /** Reminders whose time has come and that still need the student, newest first. */
+  inbox: Reminder[];
+}

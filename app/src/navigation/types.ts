@@ -11,6 +11,8 @@ export type TabParamList = {
         date?: string;
         /** Default: the view on screen (3 days at first). */
         view?: 'day' | '3days' | 'week';
+        /** A study block to open once its day is shown (a tapped reminder). */
+        blockId?: string;
       }
     | undefined;
   Courses: undefined;
@@ -25,6 +27,8 @@ export type RootStackParamList = {
   Settings: undefined;
   StudyTimes: undefined;
   WhatCueKeeps: undefined;
+  /** Reminders whose time has come. */
+  Inbox: undefined;
   /** A modal. */
   /** `preview`: what a sync just read, shown as it is (no second read of Canvas). */
   Review: { preview?: SyncPreview } | undefined;

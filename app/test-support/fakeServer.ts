@@ -1,4 +1,4 @@
-import type { CanvasFile, ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
+import type { CanvasFile, ChangedItem, Course, Item, Material, PlannerSettings, ProposedItem, Reminder, ReminderSettings, RemovedItem, Shortfall, StudyBlock } from '../src/api/types';
 
 export type FakeTopic = { id: string; courseId: string; name: string };
 export type FakeMaterial = Material & { slideText: string | null; canvasFileId?: string };
@@ -78,8 +78,79 @@ export function fakeServer() {
       /** The reason sent with each flag, by question ID. */
       reasons: {} as Record<string, string | null>,
     },
+    /**
+     * Reminders: the phone's schedule is a start reminder and a follow-up for each accepted block that hasn't
+     * started (ids "<block>:start" and "<block>:follow_up"; the server's own rules are tested on the server). The
+     * inbox is what a test puts in it. Answered and dismissed ones leave it.
+     */
+    reminders: {
+      settings: { enabled: true, quietStart: '22:00', quietEnd: '08:00', maxPerDay: 4 } as ReminderSettings,
+      inbox: [] as Reminder[],
+      answered: {} as Record<string, string>,
+      dismissed: [] as string[],
+    },
     calls: [] as { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[],
   };
+
+  /** A reminder for an accepted block, as the server lists it. */
+  function reminderOf(b: StudyBlock, kind: Reminder['kind']): Reminder {
+    const item = state.items.find((i) => i.id === b.itemId);
+    const due = kind === 'start' ? b.startsAt : b.endsAt;
+    return {
+      id: `${b.id}:${kind}`,
+      kind,
+      dueAt: due,
+      notifyAt: state.reminders.settings.enabled ? due : null,
+      held: state.reminders.settings.enabled ? null : 'off',
+      itemId: b.itemId,
+      itemTitle: b.itemTitle,
+      courseName: b.courseName,
+      itemStatus: item?.status ?? 'not_started',
+      blockId: b.id,
+      blockStartsAt: b.startsAt,
+      blockEndsAt: b.endsAt,
+      blockIndex: b.index,
+      blockTotal: b.total,
+    };
+  }
+
+  function reminderRoute(method: string, path: string, body: any): { status: number; body?: unknown } | null {
+    const r = state.reminders;
+    if (method === 'GET' && path === '/api/reminders') {
+      const now = Date.now();
+      const schedule = r.settings.enabled
+        ? state.blocks
+            .filter((b) => b.state === 'accepted' && Date.parse(b.startsAt) > now)
+            .flatMap((b) => [reminderOf(b, 'start'), reminderOf(b, 'follow_up')])
+        : [];
+      const inbox = r.inbox
+        .filter((x) => !(x.id in r.answered) && !r.dismissed.includes(x.id))
+        .map((x) => ({ ...x, itemStatus: state.items.find((i) => i.id === x.itemId)?.status ?? x.itemStatus }));
+      return { status: 200, body: { settings: r.settings, schedule, inbox } };
+    }
+    if (method === 'PUT' && path === '/api/reminders/settings') {
+      if (body.quietStart === body.quietEnd) {
+        return { status: 400, body: { error: 'invalid_quiet_hours', message: 'Quiet hours must start and end at different times.' } };
+      }
+      r.settings = { ...r.settings, enabled: body.enabled, quietStart: body.quietStart, quietEnd: body.quietEnd };
+      return { status: 200, body: { settings: r.settings } };
+    }
+    const m = /^\/api\/reminders\/([^/]+)\/(answer|dismiss)$/.exec(path);
+    if (method === 'POST' && m) {
+      const reminder = r.inbox.find((x) => x.id === decodeURIComponent(m[1]!));
+      if (!reminder) return notFound;
+      if (m[2] === 'dismiss') {
+        r.dismissed.push(reminder.id);
+        return { status: 204 };
+      }
+      if (reminder.kind !== 'follow_up') return { status: 400, body: { error: 'not_a_follow_up', message: 'x' } };
+      r.answered[reminder.id] = body.status;
+      const item = state.items.find((i) => i.id === reminder.itemId);
+      if (item) item.status = body.status;
+      return { status: 200, body: { item } };
+    }
+    return null;
+  }
 
   const LITTLE =
     "Cue found little text in these slides. Scanned slides and text inside pictures can't be read. Add a note in your own words so quizzes have something to use.";
@@ -430,7 +501,13 @@ export function fakeServer() {
     let material: ReturnType<typeof materialRoute> = null;
     if (switched && auth !== null && auth !== `Bearer ${state.switchToken}`) {
       result = { status: 401, body: { error: 'unauthorized', message: 'x' } };
-    } else if ((material = materialRoute(method, url.pathname, body, Object.fromEntries(url.searchParams)) ?? quizRoute(method, url.pathname, body) ?? answer(url.pathname, body))) {
+    } else if (
+      (material =
+        materialRoute(method, url.pathname, body, Object.fromEntries(url.searchParams)) ??
+        quizRoute(method, url.pathname, body) ??
+        answer(url.pathname, body) ??
+        reminderRoute(method, url.pathname, body))
+    ) {
       result = material;
     } else if (method === 'POST' && block) {
       const found = state.blocks.find((k) => k.id === block[1]);

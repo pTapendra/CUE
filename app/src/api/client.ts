@@ -17,6 +17,8 @@ import type {
   PlannerSettings,
   QuizResult,
   QuizStarted,
+  ReminderList,
+  ReminderSettings,
   SyncCounts,
   SyncPreview,
   Topic,
@@ -32,6 +34,15 @@ export interface TokenStore {
 }
 
 const TOKEN_KEY = 'cue.deviceToken';
+
+/**
+ * What a change saved through the client may affect: `schedule` (items, blocks, study times, a confirmed sync, or
+ * reminders), or `account` (the phone now uses another account, or none).
+ */
+export type ApiChange = { kind: 'schedule'; method: string; path: string } | { kind: 'account' };
+
+/** Requests whose success can change the student's reminders. */
+const SCHEDULE_CHANGES = /^\/api\/(blocks|items|canvas\/sync\/confirm|planner\/settings|reminders)(\/|$)/;
 
 export class ApiError extends Error {
   constructor(
@@ -80,6 +91,8 @@ export function friendlyMessage(err: unknown): string {
         return err.message;
       case 'already_answered':
         return 'This question has already been answered.';
+      case 'invalid_quiet_hours':
+        return err.message;
       default:
         return err.message || 'Something went wrong.';
     }
@@ -100,6 +113,7 @@ export class ApiClient {
   private generation = 0;
   /** The `ensureAccount` running now, shared by everyone who asks during the same generation. */
   private loading: { generation: number; done: Promise<void> } | null = null;
+  private readonly changeListeners = new Set<(change: ApiChange) => void>();
 
   constructor(
     private readonly baseUrl: string,
@@ -135,6 +149,21 @@ export class ApiClient {
     await this.store.setItem(TOKEN_KEY, this.token);
   }
 
+  /**
+   * Calls `listener` after each saved change that can affect reminders, and whenever the phone changes account.
+   * Returns a function that stops it.
+   */
+  onChange(listener: (change: ApiChange) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private announce(change: ApiChange): void {
+    for (const listener of [...this.changeListeners]) listener(change);
+  }
+
   getConnection() {
     return this.call<ConnectionStatus>('GET', '/api/canvas/connection');
   }
@@ -160,6 +189,7 @@ export class ApiClient {
     this.token = deviceToken;
     this.generation++;
     await this.store.setItem(TOKEN_KEY, deviceToken);
+    this.announce({ kind: 'account' });
     return { ...status, switched: true };
   }
 
@@ -210,6 +240,7 @@ export class ApiClient {
   async forgetDevice(): Promise<void> {
     this.token = null;
     this.generation++;
+    this.announce({ kind: 'account' });
     await this.store.removeItem(TOKEN_KEY);
   }
 
@@ -348,7 +379,30 @@ export class ApiClient {
     return this.call<void>('DELETE', `/api/materials/${id}`);
   }
 
+  reminders() {
+    return this.call<ReminderList>('GET', '/api/reminders');
+  }
+
+  saveReminderSettings(settings: Pick<ReminderSettings, 'enabled' | 'quietStart' | 'quietEnd'>) {
+    return this.call<{ settings: ReminderSettings }>('PUT', '/api/reminders/settings', settings);
+  }
+
+  /** Sets the item's status from a follow-up ("How did it go?"). */
+  answerReminder(id: string, status: ItemStatus) {
+    return this.call<{ item: Item }>('POST', `/api/reminders/${id}/answer`, { status });
+  }
+
+  dismissReminder(id: string) {
+    return this.call<void>('POST', `/api/reminders/${id}/dismiss`);
+  }
+
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const result = await this.send<T>(method, path, body);
+    if (method !== 'GET' && SCHEDULE_CHANGES.test(path)) this.announce({ kind: 'schedule', method, path });
+    return result;
+  }
+
+  private async send<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.token) await this.ensureAccount();
     const sentWith = this.token;
     try {
