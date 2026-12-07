@@ -6,7 +6,7 @@ export interface Topic {
   updatedAt: string;
 }
 
-/** A topic as the course page lists it. `lastResult` is filled once quizzes record results. */
+/** A topic as the course page and an exam list it, with the result of its last quiz (null if never quizzed). */
 export interface TopicSummary {
   id: string;
   name: string;

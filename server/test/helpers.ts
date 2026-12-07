@@ -84,7 +84,7 @@ export function setup(
     log: () => {},
     ...opts.quiz,
   });
-  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes });
+  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
   async function newStudent() {

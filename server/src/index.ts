@@ -60,7 +60,7 @@ const quizzes = new QuizService(new QuizRepository(db), materials, schedule, gen
   maxPerDay: config.questions.maxPerDay,
 });
 
-const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
+const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);

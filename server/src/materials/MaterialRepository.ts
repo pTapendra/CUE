@@ -148,6 +148,19 @@ export class MaterialRepository {
       .all(studentId, courseId) as MaterialRow[]).map(toMaterial);
   }
 
+  /** The material attached to an exam, by topic name, then oldest first. */
+  listMaterialsOfExam(studentId: string, examId: string): (StoredMaterial & { topicName: string })[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, m.topic_id, m.exam_item_id, m.note, m.slide_name, m.slide_text, m.slide_pages, m.little_text,
+                m.canvas_file_id, m.canvas_updated_at, m.created_at, m.updated_at, t.name AS topic_name
+         FROM materials m JOIN topics t ON t.id = m.topic_id
+         WHERE m.student_id = ? AND m.exam_item_id = ? ORDER BY t.name COLLATE NOCASE, m.created_at, m.rowid`,
+      )
+      .all(studentId, examId) as (MaterialRow & { topic_name: string })[];
+    return rows.map((r) => ({ ...toMaterial(r), topicName: r.topic_name }));
+  }
+
   /** These materials of the student, each with its topic's course; IDs that aren't the student's are left out. */
   findMaterials(studentId: string, ids: string[]): (StoredMaterial & { courseId: string })[] {
     if (ids.length === 0) return [];

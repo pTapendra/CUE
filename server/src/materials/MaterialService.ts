@@ -125,11 +125,10 @@ export class MaterialService {
 
   // --- Topics ---
 
-  listTopics(studentId: string, courseId: string): TopicSummary[] {
+  /** The course's topics by name; their quiz results are the Progress Tracker's to add. */
+  listTopics(studentId: string, courseId: string): Omit<TopicSummary, "lastResult">[] {
     this.checkCourse(studentId, courseId);
-    return this.repo
-      .listTopics(studentId, courseId)
-      .map((t) => ({ id: t.id, name: t.name, materialCount: t.materialCount, lastResult: null }));
+    return this.repo.listTopics(studentId, courseId).map((t) => ({ id: t.id, name: t.name, materialCount: t.materialCount }));
   }
 
   addTopic(studentId: string, courseId: string, name: string): Topic {
@@ -189,6 +188,24 @@ export class MaterialService {
   materialPlace(studentId: string, id: string): { courseId: string; topicId: string } {
     const m = this.findMaterial(studentId, id);
     return { courseId: this.findTopic(studentId, m.topicId).courseId, topicId: m.topicId };
+  }
+
+  /**
+   * An exam's topics (those with material attached to it, each counting only that material) and the
+   * material. An item that is no longer an exam shows none; its links stay.
+   */
+  examTopics(studentId: string, examId: string): { topics: Omit<TopicSummary, "lastResult">[]; materials: MaterialSummary[] } {
+    const item = this.schedule.findItem(studentId, examId);
+    if (!item) throw new NotFoundError("Exam");
+    if (item.kind !== "exam") return { topics: [], materials: [] };
+    const stored = this.repo.listMaterialsOfExam(studentId, examId);
+    const topics = new Map<string, Omit<TopicSummary, "lastResult">>();
+    for (const m of stored) {
+      const t = topics.get(m.topicId) ?? { id: m.topicId, name: m.topicName, materialCount: 0 };
+      t.materialCount++;
+      topics.set(m.topicId, t);
+    }
+    return { topics: [...topics.values()], materials: stored.map((m) => this.summary(studentId, m)) };
   }
 
   /** Every material of the course, for choosing what a quiz uses. */

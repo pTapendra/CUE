@@ -32,6 +32,7 @@ import {
   QuizLimitError,
   type QuizService,
 } from "../quiz/QuizService.js";
+import type { ProgressService } from "../progress/ProgressService.js";
 import type { PlannerService } from "../planner/PlannerService.js";
 import { BlockMoveError, InvalidItemError, NotCanvasCourseError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 
@@ -42,6 +43,7 @@ export interface Services {
   planner: PlannerService;
   materials: MaterialService;
   quizzes: QuizService;
+  progress: ProgressService;
 }
 
 export interface AppOptions {
@@ -351,8 +353,16 @@ export function createApp(s: Services, opts: AppOptions = {}) {
   });
 
   // --- Material Store (R5) ---
+  // Topics come weakest first (R7): the Material Store lists them, the Progress Tracker orders them.
   api.get("/courses/:courseId/topics", (req, res) => {
-    res.json({ topics: s.materials.listTopics(sid(req), String(req.params.courseId)) });
+    const studentId = sid(req);
+    res.json({ topics: s.progress.weakTopics(studentId, s.materials.listTopics(studentId, String(req.params.courseId))) });
+  });
+
+  api.get("/exams/:itemId/topics", (req, res) => {
+    const studentId = sid(req);
+    const { topics, materials } = s.materials.examTopics(studentId, String(req.params.itemId));
+    res.json({ topics: s.progress.weakTopics(studentId, topics), materials });
   });
 
   api.post("/courses/:courseId/topics", (req, res) => {
