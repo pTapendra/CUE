@@ -208,6 +208,17 @@ export class MaterialService {
     return { topics: [...topics.values()], materials: stored.map((m) => this.summary(studentId, m)) };
   }
 
+  /** Each of these exams' topics (those with material attached to it), for the topics to review. */
+  examTopicLists(studentId: string, examIds: string[]): Map<string, { id: string; name: string }[]> {
+    const out = new Map<string, { id: string; name: string }[]>();
+    for (const examId of new Set(examIds)) {
+      const topics = new Map<string, string>();
+      for (const m of this.repo.listMaterialsOfExam(studentId, examId)) topics.set(m.topicId, m.topicName);
+      out.set(examId, [...topics].map(([id, name]) => ({ id, name })));
+    }
+    return out;
+  }
+
   /** Every material of the course, for choosing what a quiz uses. */
   courseMaterial(studentId: string, courseId: string): MaterialSummary[] {
     this.checkCourse(studentId, courseId);

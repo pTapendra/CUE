@@ -30,6 +30,14 @@ describe("weakest first", () => {
   });
 });
 
+/** Evenings on weekdays and days at the weekend, so exams and assignments get study blocks. */
+const DEFAULT_WINDOWS = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+  weekday,
+  enabled: true,
+  start: weekday === 0 || weekday === 6 ? "10:00" : "18:00",
+  end: weekday === 0 || weekday === 6 ? "16:00" : "22:00",
+}));
+
 type Quiz = { id: string; questions: { id: string; options: string[]; topicName: string }[] };
 
 const NOTES: Record<string, string> = {
@@ -41,6 +49,7 @@ const NOTES: Record<string, string> = {
 async function course() {
   const env = setup({ generator: new FakeGenerator() });
   const s = await env.newStudent();
+  await s.put("/api/planner/settings", { timeZone: "America/Chicago", dailyLimitMinutes: 180, windows: DEFAULT_WINDOWS }).expect(200);
   const c = (await s.post("/api/courses", { name: "Software Engineering", code: "CS 4350" }).expect(201)).body.id as string;
   const exam = (await s.post("/api/items", { courseId: c, kind: "exam", title: "Midterm", dueAt: "2026-11-20T15:00:00.000Z" }).expect(201)).body
     .id as string;
@@ -97,5 +106,46 @@ describe("weak topics on a course and an exam", () => {
     await other.get(`/api/exams/${exam}/topics`).expect(404);
     await s.patch(`/api/items/${exam}`, { kind: "assignment" }).expect(200);
     expect((await s.get(`/api/exams/${exam}/topics`).expect(200)).body).toEqual({ topics: [], materials: [] });
+  });
+});
+
+describe("topics to review on study blocks", () => {
+  type Block = { itemId: string; itemKind: string; reviewTopics: { id: string; name: string; lastResult: unknown }[] };
+  const blocksOf = async (s: Student, itemId: string, path = "/api/schedule/overview") =>
+    ((await s.get(path).expect(200)).body.blocks as Block[]).filter((b) => b.itemId === itemId);
+
+  it("lists an exam's quizzed topics weakest first on every one of its blocks", async () => {
+    const { s, c, exam, add } = await course();
+    const patterns = await add("Patterns", exam);
+    const testing = await add("Testing", exam);
+    await add("UML", exam); // never quizzed: not listed
+    await quiz(s, c, [patterns.id, testing.id], [true, false]);
+
+    const blocks = await blocksOf(s, exam);
+    expect(blocks.length).toBeGreaterThan(1);
+    for (const b of blocks) {
+      expect(b.reviewTopics).toEqual([
+        { id: testing.topicId, name: "Testing", lastResult: { right: 0, answered: 1, quizAt: NOW.toISOString() } },
+        { id: patterns.topicId, name: "Patterns", lastResult: { right: 1, answered: 1, quizAt: NOW.toISOString() } },
+      ]);
+    }
+    const week = await blocksOf(s, exam, "/api/schedule/week?from=2026-11-09T00:00:00Z&days=14");
+    expect(week.length).toBeGreaterThan(0);
+    expect(week[0]!.reviewTopics.map((t) => t.name)).toEqual(["Testing", "Patterns"]);
+  });
+
+  it("lists none for an exam without quiz results, and never for an assignment", async () => {
+    const { s, c, exam, add } = await course();
+    const patterns = await add("Patterns", null);
+    await quiz(s, c, [patterns.id], [false]); // a result, but not for this exam's material
+    const essay = (await s.post("/api/items", { courseId: c, kind: "assignment", title: "Essay", dueAt: "2026-11-18T15:00:00.000Z" }).expect(201))
+      .body.id as string;
+
+    const examBlocks = await blocksOf(s, exam);
+    expect(examBlocks.length).toBeGreaterThan(0);
+    for (const b of examBlocks) expect(b.reviewTopics).toEqual([]);
+    const essayBlocks = await blocksOf(s, essay);
+    expect(essayBlocks.length).toBeGreaterThan(0);
+    for (const b of essayBlocks) expect(b.reviewTopics).toEqual([]);
   });
 });

@@ -289,16 +289,26 @@ export function createApp(s: Services, opts: AppOptions = {}) {
     res.status(201).json(s.schedule.addCourse(sid(req), body.name, body.code ?? null));
   });
 
+  /** Each block, with the topics to review: for an exam's blocks, its quizzed topics weakest first; otherwise none. */
+  function withReviewTopics<B extends { itemId: string; itemKind: string }>(studentId: string, blocks: B[]) {
+    const examIds = blocks.filter((b) => b.itemKind === "exam").map((b) => b.itemId);
+    const review = s.planner.reviewTopics(studentId, s.materials.examTopicLists(studentId, examIds));
+    return blocks.map((b) => ({ ...b, reviewTopics: (b.itemKind === "exam" && review.get(b.itemId)) || [] }));
+  }
+
   api.get("/schedule/week", (req, res) => {
+    const studentId = sid(req);
     const { from, days, to } = schemas.week.parse(req.query);
-    s.planner.replanIfNewDay(sid(req));
-    const week = s.schedule.getWeek(sid(req), new Date(from), to === undefined ? days : new Date(to));
-    res.json({ ...week, shortfalls: s.planner.shortfalls(sid(req)) });
+    s.planner.replanIfNewDay(studentId);
+    const week = s.schedule.getWeek(studentId, new Date(from), to === undefined ? days : new Date(to));
+    res.json({ ...week, blocks: withReviewTopics(studentId, week.blocks), shortfalls: s.planner.shortfalls(studentId) });
   });
 
   api.get("/schedule/overview", (req, res) => {
-    s.planner.replanIfNewDay(sid(req));
-    res.json({ ...s.schedule.getOverview(sid(req), s.schedule.now()), shortfalls: s.planner.shortfalls(sid(req)) });
+    const studentId = sid(req);
+    s.planner.replanIfNewDay(studentId);
+    const overview = s.schedule.getOverview(studentId, s.schedule.now());
+    res.json({ ...overview, blocks: withReviewTopics(studentId, overview.blocks), shortfalls: s.planner.shortfalls(studentId) });
   });
 
   // --- Planner (UC2) ---

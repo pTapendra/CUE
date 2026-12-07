@@ -34,7 +34,8 @@ const schedule = new ScheduleService(new ScheduleRepository(db), {
   defaultStudyMinutes: PLANNER_DEFAULTS.studyMinutes,
   blockMinutes: PLANNER_DEFAULTS.blockMinutes,
 });
-const planner = new PlannerService(new PlannerRepository(db), schedule);
+const progress = new ProgressService(new ProgressRepository(db));
+const planner = new PlannerService(new PlannerRepository(db), schedule, { progress });
 schedule.onChange((id) => planner.replan(id));
 const accounts = new AccountService(new AccountRepository(db), config.secretKey);
 const canvasReader = new CanvasReaderService(
@@ -51,7 +52,6 @@ const canvasReader = new CanvasReaderService(
 
 const materials = new MaterialService(new MaterialRepository(db), schedule);
 
-const progress = new ProgressService(new ProgressRepository(db));
 const generator = chooseGenerator(config.questions);
 console.log(generator.name === "claude" ? `Quiz questions from ${config.questions.model}` : "Quiz questions made offline (CUE_QUESTION_API_KEY is not set)");
 const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, progress, {

@@ -58,7 +58,8 @@ export function setup(
     blockMinutes: PLANNER_DEFAULTS.blockMinutes,
     now,
   });
-  const planner = new PlannerService(new PlannerRepository(db), schedule, { now });
+  const progress = new ProgressService(new ProgressRepository(db));
+  const planner = new PlannerService(new PlannerRepository(db), schedule, { now, progress });
   schedule.onChange((id) => planner.replan(id));
   const secretKey = randomBytes(32);
   const accounts = new AccountService(new AccountRepository(db), secretKey);
@@ -76,7 +77,6 @@ export function setup(
   );
   const materials = new MaterialService(new MaterialRepository(db), schedule, { now, slideReader: opts.slideReader });
   const generator = opts.generator ?? new OfflineQuestionGenerator();
-  const progress = new ProgressService(new ProgressRepository(db));
   const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, progress, {
     now,
     random: () => 0,
