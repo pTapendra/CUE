@@ -109,4 +109,12 @@ scripts/local-canvas.sh start   # offers to add demo courses and accounts
 scripts/local-canvas.sh stop
 ```
 
-Demo logins are written to `seed/local-canvas-accounts.csv`.
+Demo logins are written to `seed/local-canvas-accounts.csv`. The demo data is the mock's (`seed/local-canvas-seed.yml`), slide files and modules included: Software Engineering has a PDF in Files and a module, one only in a module ("only available with link"), a locked one and a PowerPoint file. Database Systems hides its Files tab, and its PDF is in the module "Unit 1". Run `scripts/local-canvas-seed.sh` again at any time to move the dates to today. It adds nothing twice.
+
+To test Cue from a phone against it:
+
+1. `scripts/local-canvas.sh start`, and answer **yes** to ngrok. That writes this Canvas's login settings into `server/.env`, replacing the mock's. Keep that window open.
+2. Restart Cue's server, and in the app log in with Canvas as a student from `seed/local-canvas-accounts.csv` (for example `maya.thompson@students.cue.demo`).
+3. Go through the same checks as with the mock.
+
+To go back to the mock, put its lines back into `server/.env` and restart the server.

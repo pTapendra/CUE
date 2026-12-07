@@ -34,33 +34,18 @@
 //   MOCK_CANVAS_CLIENT_SECRET  default cue-mock-secret
 //   MOCK_CANVAS_TOKEN_SECONDS  default 3600; make it small to test renewal
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileBytes, fileType, readSeed, SEED_FILE } from "./demo-files.mjs";
 
 const PORT = Number(process.env.MOCK_CANVAS_PORT ?? 4000);
 const CLIENT_ID = process.env.MOCK_CANVAS_CLIENT_ID ?? "cue-mock";
 const CLIENT_SECRET = process.env.MOCK_CANVAS_CLIENT_SECRET ?? "cue-mock-secret";
 const TOKEN_SECONDS = Number(process.env.MOCK_CANVAS_TOKEN_SECONDS ?? 3600);
 const OOB = "urn:ietf:wg:oauth:2.0:oob";
-const SEED_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "seed", "local-canvas-seed.yml");
 
 // --- demo data ---------------------------------------------------------------
-
-function readSeed(file) {
-  try {
-    const json = execFileSync("ruby", ["-ryaml", "-rjson", "-e", "print JSON.generate(YAML.load_file(ARGV[0]))", file], {
-      encoding: "utf8",
-    });
-    return JSON.parse(json);
-  } catch (err) {
-    console.error(`Could not read ${file} (needs ruby, which macOS includes): ${err.message}`);
-    process.exit(1);
-  }
-}
 
 /** Local time, `days` from `start`, at hh:mm. */
 function dayAt(start, days, hhmm) {
@@ -110,160 +95,52 @@ function buildData(seed, start) {
   return { courses, students };
 }
 
-const data = buildData(readSeed(SEED_FILE), new Date());
+const seed = readSeed(SEED_FILE);
+const data = buildData(seed, new Date());
 
 // --- course files ------------------------------------------------------------
-// Software Engineering: one file in Files and a module, one only in a module,
-// one locked, and a PowerPoint file in Files. Database Systems hides its Files tab; its slides are in a module.
-// Applied Statistics has no files.
-
-/** A small valid PDF, one page per string, so Cue reads real text. */
-function makePdf(pages) {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
-  const kids = [];
-  for (const text of pages) {
-    const lines = text.match(/.{1,80}(\s|$)/g).map((l) => l.trim().replace(/[\\()]/g, (c) => `\\${c}`));
-    const stream = `BT /F1 12 Tf 60 740 Td\n${lines.map((l, i) => `${i ? "0 -16 Td " : ""}(${l}) Tj`).join("\n")}\nET`;
-    objects.push(`<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`);
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length} 0 R >>`);
-    kids.push(objects.length);
-  }
-  objects[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
-  let out = "%PDF-1.4\n";
-  const offsets = objects.map((body, i) => {
-    const at = Buffer.byteLength(out, "latin1");
-    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
-    return at;
-  });
-  const xref = Buffer.byteLength(out, "latin1");
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
-  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, "latin1");
-}
-
-/** CRC-32, for the zip below. */
-function crc32(bytes) {
-  let c = -1;
-  for (const b of bytes) {
-    c ^= b;
-    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-  }
-  return (c ^ -1) >>> 0;
-}
-
-/** A zip of uncompressed files ({ name: string }), enough for a PowerPoint file. */
-function makeZip(files) {
-  const local = [];
-  const central = [];
-  let offset = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const nameBytes = Buffer.from(name, "utf8");
-    const data = Buffer.from(text, "utf8");
-    const crc = crc32(data);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50, 0);
-    header.writeUInt16LE(20, 4);
-    header.writeUInt32LE(crc, 14);
-    header.writeUInt32LE(data.length, 18);
-    header.writeUInt32LE(data.length, 22);
-    header.writeUInt16LE(nameBytes.length, 26);
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(20, 4);
-    entry.writeUInt16LE(20, 6);
-    entry.writeUInt32LE(crc, 16);
-    entry.writeUInt32LE(data.length, 20);
-    entry.writeUInt32LE(data.length, 24);
-    entry.writeUInt16LE(nameBytes.length, 28);
-    entry.writeUInt32LE(offset, 42);
-    local.push(header, nameBytes, data);
-    central.push(entry, nameBytes);
-    offset += header.length + nameBytes.length + data.length;
-  }
-  const dir = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(Object.keys(files).length, 8);
-  end.writeUInt16LE(Object.keys(files).length, 10);
-  end.writeUInt32LE(dir.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, dir, end]);
-}
-
-/** A small valid PowerPoint file, one slide per list of paragraphs. */
-function makePptx(slides) {
-  const ns = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const files = {
-    "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-  };
-  const rels = [];
-  const ids = [];
-  slides.forEach((paragraphs, i) => {
-    const body = paragraphs.map((p) => `<a:p><a:r><a:t>${esc(p)}</a:t></a:r></a:p>`).join("");
-    files[`ppt/slides/slide${i + 1}.xml`] = `<?xml version="1.0"?><p:sld ${ns}><p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
-    rels.push(`<Relationship Id="rId${i + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`);
-    ids.push(`<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`);
-  });
-  files["ppt/presentation.xml"] = `<?xml version="1.0"?><p:presentation ${ns}><p:sldIdLst>${ids.join("")}</p:sldIdLst></p:presentation>`;
-  files["ppt/_rels/presentation.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`;
-  return makeZip(files);
-}
-
-const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-
-const SLIDES = {
-  "Week 1 - Introduction.pdf": [
-    "Software engineering is the disciplined way of building software that works, can be changed and is delivered on time. A process gives the team a shared order of work: requirements, design, construction, testing and maintenance.",
-    "Requirements say what the system must do. A functional requirement describes a behaviour, such as letting a student see their exams. A non-functional requirement describes a quality, such as answering within two seconds.",
-  ],
-  "Week 3 - Design patterns.pdf": [
-    "A design pattern is a named, reusable solution to a problem that keeps coming up in design. Patterns give a team words for designs: saying Observer is quicker than explaining the whole idea.",
-    "The Observer pattern lets a subject notify a list of observers when its state changes, without knowing their classes. The Strategy pattern puts each algorithm in its own class behind one interface, so the algorithm can be swapped at run time.",
-    "The Adapter pattern converts the interface of a class into the interface its clients expect, so classes that could not work together can. It is often used to wrap a library or an outside service.",
-  ],
-  "Final review.pdf": ["The final exam covers every week."],
-  "Week 5 - Testing.pptx": [
-    ["Testing", "A unit test checks one small part of a program on its own, with its inputs fixed and its result compared to what is expected."],
-    ["Test doubles", "A mock or a fake stands in for an outside service, such as Canvas, so tests run quickly and the same way every time."],
-    ["Integration tests", "An integration test runs several parts together, such as the server and its database, to check they work as a whole."],
-  ],
-  "Normalization.pdf": [
-    "Normalization organises a relational database to reduce repeated data. First normal form requires each column to hold a single value and each row to be unique.",
-    "Second normal form removes partial dependencies on a composite key. Third normal form removes transitive dependencies, so every non-key column depends only on the key.",
-  ],
-};
+// The slide files and modules in the seed (see seed/local-canvas-seed.yml), the
+// same ones the local Canvas seed adds: in Files and a module, only in a module,
+// locked, a PowerPoint file, and a course that hides its Files tab.
 
 /** Days before `start`, as Canvas's updated_at. */
 const daysAgo = (start, days) => new Date(start.getTime() - days * 86400000).toISOString();
 
-function buildFiles(start) {
-  const file = (course, n, name, fields) => ({
-    id: course * 100 + n,
-    course,
-    display_name: name,
-    filename: name.replace(/\s+/g, "_"),
-    "content-type": name.endsWith(".pptx") ? PPTX_TYPE : "application/pdf",
-    updated_at: daysAgo(start, fields.daysAgo),
-    locked_for_user: fields.locked === true,
-    inFiles: fields.inFiles !== false,
-    bytes: name.endsWith(".pptx") ? makePptx(SLIDES[name]) : makePdf(SLIDES[name]),
-    verifier: rand(),
+function buildFiles(seed, start) {
+  const files = [];
+  const modules = [];
+  const hiddenFiles = new Set();
+  seed.courses.forEach((c, ci) => {
+    const course = 101 + ci;
+    if (c.files_tab_hidden) hiddenFiles.add(course);
+    const byName = new Map();
+    (c.files ?? []).forEach((f, fi) => {
+      const id = course * 100 + fi + 1;
+      files.push({
+        id,
+        course,
+        display_name: f.name,
+        filename: f.name.replace(/\s+/g, "_"),
+        "content-type": fileType(f.name),
+        updated_at: daysAgo(start, f.days_ago ?? 0),
+        locked_for_user: f.locked === true,
+        inFiles: f.only_in_module !== true,
+        bytes: fileBytes(f),
+        verifier: rand(),
+      });
+      if (!f.module) return;
+      if (!byName.has(f.module)) {
+        const mod = { id: course * 10 + byName.size + 1, course, name: f.module, fileIds: [] };
+        byName.set(f.module, mod);
+        modules.push(mod);
+      }
+      byName.get(f.module).fileIds.push(id);
+    });
   });
-  const files = [
-    file(101, 1, "Week 1 - Introduction.pdf", { daysAgo: 30 }),
-    file(101, 2, "Week 3 - Design patterns.pdf", { daysAgo: 14, inFiles: false }),
-    file(101, 3, "Final review.pdf", { daysAgo: 2, locked: true }),
-    file(101, 4, "Week 5 - Testing.pptx", { daysAgo: 7 }),
-    file(102, 1, "Normalization.pdf", { daysAgo: 10, inFiles: false }),
-  ];
-  // Week 3 comes without its items, as Canvas does for big modules: Cue reads them separately.
-  const modules = [
-    { id: 1, course: 101, name: "Week 1", fileIds: [10101], inline: true },
-    { id: 3, course: 101, name: "Week 3", fileIds: [10102, 10103], inline: false },
-    { id: 21, course: 102, name: "Unit 1", fileIds: [10201], inline: true },
-  ];
-  return { files, modules, hiddenFiles: new Set([102]) };
+  // A module with more than one file comes without its items, as Canvas does
+  // for big modules (at a much lower count), so Cue's separate read is used.
+  for (const mod of modules) mod.inline = mod.fileIds.length <= 1;
+  return { files, modules, hiddenFiles };
 }
 
 // --- tokens ------------------------------------------------------------------
@@ -272,7 +149,7 @@ function buildFiles(start) {
 
 const rand = () => randomBytes(12).toString("hex");
 const STARTED = new Date();
-const courseFiles = buildFiles(STARTED);
+const courseFiles = buildFiles(seed, STARTED);
 const codes = new Map(); // code -> { studentId, expires }
 const accessExpiry = new Map(); // access token -> ms
 const revokedGrants = new Set();

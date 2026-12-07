@@ -860,7 +860,7 @@ fake_seed_output() {
     "Diego Alvarez" diego.alvarez@students.cue.demo diego-cue2026 7 "CS 4513; STAT 3303" \
     "Hannah Schmidt" hannah.schmidt@students.cue.demo hannah-cue2026 8 "CS 4350; CS 4513; STAT 3303" \
     "Wei Chen" wei.chen@students.cue.demo wei-cue2026 9 "CS 4350; STAT 3303"
-  printf 'CUE_COURSES\t3\n'
+  printf 'CUE_COURSES\t3\nCUE_FILES\t5\n'
 }
 
 test_seed_accounts_file_defaults_to_the_seed_folder() {
@@ -945,7 +945,7 @@ esac'
   out="$(cat "$T/out")"
   log="$(cat "$T/docker.log")"
   assert_contains "says what it does" "Adding demo courses and accounts (about a minute)..." "$out"
-  assert_contains "summary" "Demo data ready: 3 courses, 3 teachers, 6 students." "$out"
+  assert_contains "summary" "Demo data ready: 3 courses, 3 teachers, 6 students, 5 slide files." "$out"
   assert_contains "file path" "Accounts and passwords: $file" "$out"
   assert_eq "header and nine accounts" "10" "$(wc -l <"$file" | tr -d ' ')"
   assert_eq "header" "role,name,email,password,canvas_user_id,courses" "$(head -n 1 "$file")"
@@ -954,9 +954,25 @@ esac'
   assert_contains "passes the Mac's time zone" "-e CUE_SEED_TZ=" "$log"
   assert_contains "runs rails in the web container" "web bundle exec rails runner" "$log"
   assert_contains "passes the loader from scripts/" "$(head -n 1 "$HERE/local-canvas-seed.rb")" "$log"
-  assert_eq "sends the data from seed/ on stdin" "$(cat "$HERE/../seed/local-canvas-seed.yml")" "$(cat "$T/stdin")"
+  assert_eq "sends the data from seed/ on stdin, then the files" "$(cat "$HERE/../seed/local-canvas-seed.yml")" \
+    "$(sed '/^--- # cue-seed-files$/,$d' "$T/stdin")"
+  assert_contains "with every slide file" '"CS 4513/Normalization.pdf":"JVBERi' "$(cat "$T/stdin")"
+  assert_contains "PowerPoint too" '"CS 4350/Week 5 - Testing.pptx":"UEsDB' "$(cat "$T/stdin")"
   assert_contains "passes the seed's Ruby" "cue-demo-term" "$log"
   case "$out" in *"Rails noise"*) assert_eq "Canvas's other output hidden" "hidden" "shown" ;; esac
+}
+
+test_seed_stops_when_the_slide_files_cant_be_made() {
+  seed_world
+  printf 'old\n' >"$T/local-canvas-accounts.csv"
+  stub node 'exit 1'
+  stub docker 'echo "docker $*" >>"$T/docker.log"
+case "$*" in "compose ps"*) echo web ;; esac'
+  bash "$SEED_SCRIPT" >"$T/out" 2>&1
+  assert_eq "status" "1" "$?"
+  assert_contains "says why" "Couldn't make the demo slide files" "$(cat "$T/out")"
+  case "$(cat "$T/docker.log")" in *"compose exec"*) assert_eq "Ruby not run" "not run" "run" ;; esac
+  assert_eq "old file kept" "old" "$(cat "$T/local-canvas-accounts.csv")"
 }
 
 test_seed_failure_keeps_the_old_file_and_shows_canvas_error() {

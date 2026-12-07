@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fills the local Canvas with demo data for testing and demoing Cue: one
-# semester of courses, teachers, students, assignments and calendar events,
-# dated around the day it runs. Canvas must be running (scripts/local-canvas.sh
+# semester of courses, teachers, students, assignments, calendar events, and
+# slide files in Files and modules (for Import from Canvas), dated around the
+# day it runs. Canvas must be running (scripts/local-canvas.sh
 # start). Running it again moves the dates to the new day and duplicates
 # nothing; it only changes records it created. macOS only.
 #
@@ -20,6 +21,8 @@ SEED_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # itself (courses, people, assignments, events) is YAML in the seed folder.
 SEED_RUBY="$SEED_SCRIPTS_DIR/local-canvas-seed.rb"
 SEED_DATA="${CUE_SEED_DATA:-$(cd "$SEED_SCRIPTS_DIR/.." && pwd)/seed/local-canvas-seed.yml}"
+# Makes the slide files from the text in the YAML (the mock Canvas uses it too).
+SEED_FILES_SCRIPT="$SEED_SCRIPTS_DIR/demo-files.mjs"
 # shellcheck source=local-canvas.sh
 . "$SEED_SCRIPTS_DIR/local-canvas.sh"
 
@@ -41,21 +44,33 @@ mac_time_zone() {
   esac
 }
 
+# What the seed's Ruby reads on stdin: the YAML data, then the slide files
+# that demo-files.mjs makes from it (a marker line, then JSON).
+write_seed_input() { # file
+  { cat "$SEED_DATA" && node "$SEED_FILES_SCRIPT" "$SEED_DATA"; } >"$1"
+}
+
 # Runs local-canvas-seed.rb in Canvas's web container, with the Mac's time
-# zone and the YAML data on stdin (never the terminal's input), and prints
-# what it prints. On failure, shows what Canvas said on stderr
+# zone and the data and files on stdin (never the terminal's input), and
+# prints what it prints. On failure, shows what Canvas said on stderr
 # (its error, without the backtrace).
 run_seed_ruby() { # canvas_dir
-  local out err
-  err="$(mktemp)"
-  if ! out="$(cd "$1" && docker compose exec -T -e CUE_SEED_TZ="$(mac_time_zone)" web \
-    bundle exec rails runner "$(cat "$SEED_RUBY")" 2>"$err" <"$SEED_DATA")"; then
-    warn "Canvas couldn't add the demo data. What it said:"
-    grep -v '^[[:space:]]*from ' "$err" | tail -n 5 >&2
-    rm -f "$err"
+  local out err input
+  input="$(mktemp)"
+  if ! write_seed_input "$input"; then
+    rm -f "$input"
+    warn "Couldn't make the demo slide files from $SEED_DATA (this needs Node, as Cue's server does)."
     return 1
   fi
-  rm -f "$err"
+  err="$(mktemp)"
+  if ! out="$(cd "$1" && docker compose exec -T -e CUE_SEED_TZ="$(mac_time_zone)" web \
+    bundle exec rails runner "$(cat "$SEED_RUBY")" 2>"$err" <"$input")"; then
+    warn "Canvas couldn't add the demo data. What it said:"
+    grep -v '^[[:space:]]*from ' "$err" | tail -n 5 >&2
+    rm -f "$err" "$input"
+    return 1
+  fi
+  rm -f "$err" "$input"
   printf '%s\n' "$out"
 }
 
@@ -95,9 +110,10 @@ seed_main() {
   esac
   counts="$(printf '%s\n' "$out" | awk -F '\t' '
     $1 == "CUE_COURSES" { courses = $2 }
+    $1 == "CUE_FILES" { files = $2 }
     $1 == "CUE_ACCOUNT" && $2 == "teacher" { teachers++ }
     $1 == "CUE_ACCOUNT" && $2 == "student" { students++ }
-    END { printf "%d courses, %d teachers, %d students", courses, teachers, students }
+    END { printf "%d courses, %d teachers, %d students, %d slide files", courses, teachers, students, files }
   ')"
   say "Demo data ready: $counts."
   say "Accounts and passwords: $file"
