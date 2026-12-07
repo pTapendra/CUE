@@ -646,6 +646,17 @@ OTHER=1" "$(cat "$T/.env")"
   assert_contains "kept while the file exists" ":docker-compose.cue-ngrok.yml" "$(cat "$T/.env")"
 }
 
+# Canvas sends a download to its own domain unless the request came in on it,
+# so with ngrok the ngrok address must be that domain.
+test_write_ngrok_compose_makes_the_address_canvas_domain() {
+  write_ngrok_compose "$T" "old-name.ngrok-free.dev"
+  write_ngrok_compose "$T" "new-name.ngrok-free.dev"
+  assert_eq "Canvas's domain" "new-name.ngrok-free.dev" \
+    "$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).dig("development", "domain")' "$T/cue-domain.yml" 2>/dev/null)"
+  assert_contains "mounted over Canvas's domain.yml" \
+    "./cue-domain.yml:/usr/src/app/config/domain.yml:ro" "$(cat "$T/docker-compose.cue-ngrok.yml")"
+}
+
 test_ngrok_compose_header_explains_the_undo() {
   write_ngrok_compose "$T" "x.ngrok-free.dev"
   assert_contains "mentions .env" "COMPOSE_FILE" "$(cat "$T/docker-compose.cue-ngrok.yml")"

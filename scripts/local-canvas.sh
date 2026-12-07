@@ -404,6 +404,14 @@ gzip_proxied any;
 gzip_vary on;
 gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
 EOF
+  cat >"$1/cue-domain.yml" <<EOF
+# Written by Cue's scripts/local-canvas.sh: Canvas's own domain is the ngrok
+# address, because Canvas sends a file download to its own domain unless the
+# request came in on it, and canvas.docker can't be reached through ngrok.
+# Mounted over config/domain.yml by docker-compose.cue-ngrok.yml.
+development:
+  domain: "$2"
+EOF
   cat >"$1/$NGROK_COMPOSE_FILE" <<EOF
 # Written by Cue's scripts/local-canvas.sh so a phone can reach this Canvas
 # through ngrok. Rewritten on every start with ngrok. To undo, delete this
@@ -416,6 +424,7 @@ services:
       - "127.0.0.1:$CANVAS_PORT:80"
     volumes:
       - ./cue-gzip.conf:/usr/src/nginx/conf.d/cue-gzip.conf:ro
+      - ./cue-domain.yml:/usr/src/app/config/domain.yml:ro
 EOF
 }
 
