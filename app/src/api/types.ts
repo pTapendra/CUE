@@ -53,6 +53,15 @@ export interface StudyBlock {
   index: number;
   total: number;
   clash: { title: string; startsAt: string; endsAt: string } | null;
+  /** For an exam's block: its quizzed topics, weakest first. Empty (or absent) when there are none. */
+  reviewTopics?: ReviewTopic[];
+}
+
+/** A topic a study block says to review, with how its last quiz went. */
+export interface ReviewTopic {
+  id: string;
+  name: string;
+  lastResult: { right: number; answered: number; quizAt: string };
 }
 
 export interface Shortfall {
