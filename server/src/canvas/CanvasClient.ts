@@ -20,6 +20,42 @@ export interface CanvasClient {
   listAllCalendarEvents(courseIds: string[]): Promise<CanvasEvent[]>;
   /** Who the token belongs to (GET /api/v1/users/self). */
   whoAmI(): Promise<{ id: string }>;
+  /** A course's PDF and PowerPoint files. `CanvasForbiddenError` when the student may not see the Files list. */
+  listCourseFiles(courseId: string): Promise<CanvasFile[]>;
+  /** A course's modules, with their items when Canvas includes them (`items: null` otherwise). */
+  listModules(courseId: string): Promise<CanvasModule[]>;
+  listModuleItems(courseId: string, moduleId: string): Promise<CanvasModuleItem[]>;
+  /** One file of a course; null when it isn't there. `CanvasForbiddenError` when the student may not see it. */
+  getCourseFile(courseId: string, fileId: string): Promise<CanvasFile | null>;
+  /**
+   * A file's bytes from its download address. The token is sent only to the Canvas host, never after a
+   * redirect to another one. `FileTooLargeError` past `maxBytes`.
+   */
+  download(url: string, maxBytes: number): Promise<Uint8Array>;
+}
+
+export interface CanvasFile {
+  id: string;
+  name: string;
+  /** In bytes. */
+  size: number;
+  contentType: string;
+  updatedAt: string | null;
+  lockedForUser: boolean;
+  /** Where the file downloads from; empty when Canvas gives none (for example, a locked file). */
+  url: string;
+}
+
+export interface CanvasModule {
+  id: string;
+  name: string;
+  items: CanvasModuleItem[] | null;
+}
+
+export interface CanvasModuleItem {
+  type: string;
+  /** For a `File` item, the file's ID. */
+  contentId: string | null;
 }
 
 export interface CanvasCourse {
@@ -61,5 +97,21 @@ export class CanvasUnavailableError extends Error {
   constructor(detail: string) {
     super(`Canvas is unavailable: ${detail}`);
     this.name = "CanvasUnavailableError";
+  }
+}
+
+/** Canvas refuses this student this resource (a hidden Files tab, a locked module), not the token itself. */
+export class CanvasForbiddenError extends CanvasUnavailableError {
+  constructor() {
+    super("not allowed for this student");
+    this.name = "CanvasForbiddenError";
+  }
+}
+
+/** A download was larger than Cue reads. */
+export class FileTooLargeError extends Error {
+  constructor() {
+    super("The file is larger than Cue reads");
+    this.name = "FileTooLargeError";
   }
 }

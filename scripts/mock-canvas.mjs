@@ -15,43 +15,37 @@
 //   GET    /api/v1/courses
 //   GET    /api/v1/courses/:id/assignments
 //   GET    /api/v1/calendar_events
+//   GET    /api/v1/courses/:id/files                (Database Systems hides its Files tab)
+//   GET    /api/v1/courses/:id/files/:file_id
+//   GET    /api/v1/courses/:id/modules
+//   GET    /api/v1/courses/:id/modules/:module_id/items
+//   GET    /files/:id/download?verifier=...         redirects to the file store
+//
+// Downloads redirect to a second listener on the next port, standing in for
+// the file store Canvas uses. Like it, the store refuses a request that
+// carries an Authorization header, so Cue must not send its token there.
 //
 // Dates count from the day this starts (like running the seed). Restart it to
 // move them to today. State (codes, revoked tokens) lives in memory only.
 //
 // Settings (environment variables):
-//   MOCK_CANVAS_PORT           default 4000
+//   MOCK_CANVAS_PORT           default 4000 (the file store uses the next port)
 //   MOCK_CANVAS_CLIENT_ID      default cue-mock
 //   MOCK_CANVAS_CLIENT_SECRET  default cue-mock-secret
 //   MOCK_CANVAS_TOKEN_SECONDS  default 3600; make it small to test renewal
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileBytes, fileType, readSeed, SEED_FILE } from "./demo-files.mjs";
 
 const PORT = Number(process.env.MOCK_CANVAS_PORT ?? 4000);
 const CLIENT_ID = process.env.MOCK_CANVAS_CLIENT_ID ?? "cue-mock";
 const CLIENT_SECRET = process.env.MOCK_CANVAS_CLIENT_SECRET ?? "cue-mock-secret";
 const TOKEN_SECONDS = Number(process.env.MOCK_CANVAS_TOKEN_SECONDS ?? 3600);
 const OOB = "urn:ietf:wg:oauth:2.0:oob";
-const SEED_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "seed", "local-canvas-seed.yml");
 
 // --- demo data ---------------------------------------------------------------
-
-function readSeed(file) {
-  try {
-    const json = execFileSync("ruby", ["-ryaml", "-rjson", "-e", "print JSON.generate(YAML.load_file(ARGV[0]))", file], {
-      encoding: "utf8",
-    });
-    return JSON.parse(json);
-  } catch (err) {
-    console.error(`Could not read ${file} (needs ruby, which macOS includes): ${err.message}`);
-    process.exit(1);
-  }
-}
 
 /** Local time, `days` from `start`, at hh:mm. */
 function dayAt(start, days, hhmm) {
@@ -101,16 +95,64 @@ function buildData(seed, start) {
   return { courses, students };
 }
 
-const data = buildData(readSeed(SEED_FILE), new Date());
+const seed = readSeed(SEED_FILE);
+const data = buildData(seed, new Date());
+
+// --- course files ------------------------------------------------------------
+// The slide files and modules in the seed (see seed/local-canvas-seed.yml), the
+// same ones the local Canvas seed adds: in Files and a module, only in a module,
+// locked, a PowerPoint file, and a course that hides its Files tab.
+
+/** Days before `start`, as Canvas's updated_at. */
+const daysAgo = (start, days) => new Date(start.getTime() - days * 86400000).toISOString();
+
+function buildFiles(seed, start) {
+  const files = [];
+  const modules = [];
+  const hiddenFiles = new Set();
+  seed.courses.forEach((c, ci) => {
+    const course = 101 + ci;
+    if (c.files_tab_hidden) hiddenFiles.add(course);
+    const byName = new Map();
+    (c.files ?? []).forEach((f, fi) => {
+      const id = course * 100 + fi + 1;
+      files.push({
+        id,
+        course,
+        display_name: f.name,
+        filename: f.name.replace(/\s+/g, "_"),
+        "content-type": fileType(f.name),
+        updated_at: daysAgo(start, f.days_ago ?? 0),
+        locked_for_user: f.locked === true,
+        inFiles: f.only_in_module !== true,
+        bytes: fileBytes(f),
+        verifier: rand(),
+      });
+      if (!f.module) return;
+      if (!byName.has(f.module)) {
+        const mod = { id: course * 10 + byName.size + 1, course, name: f.module, fileIds: [] };
+        byName.set(f.module, mod);
+        modules.push(mod);
+      }
+      byName.get(f.module).fileIds.push(id);
+    });
+  });
+  // A module with more than one file comes without its items, as Canvas does
+  // for big modules (at a much lower count), so Cue's separate read is used.
+  for (const mod of modules) mod.inline = mod.fileIds.length <= 1;
+  return { files, modules, hiddenFiles };
+}
 
 // --- tokens ------------------------------------------------------------------
 // Tokens carry the student ID, so they keep working if this restarts; expiry
 // and revocation are remembered only while it runs.
 
+const rand = () => randomBytes(12).toString("hex");
+const STARTED = new Date();
+const courseFiles = buildFiles(seed, STARTED);
 const codes = new Map(); // code -> { studentId, expires }
 const accessExpiry = new Map(); // access token -> ms
 const revokedGrants = new Set();
-const rand = () => randomBytes(12).toString("hex");
 
 function issue(studentId, grant = rand()) {
   const access = `mock-access.${studentId}.${grant}.${rand()}`;
@@ -268,8 +310,78 @@ function handleApi(req, res, url) {
       .filter((e) => Date.parse(e.start_at) >= from && Date.parse(e.start_at) <= to);
     return sendPage(req, res, url, rows);
   }
+  if (/^\/api\/v1\/courses\/\d+\/(files|modules)/.test(path)) return handleFiles(req, res, url, path, myCourses);
   return send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
 }
+
+const notFound = (res) => send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
+
+/** A Canvas file object; a locked file has no download address. */
+function fileJson(req, f) {
+  const url = f.locked_for_user ? "" : `http://${req.headers.host}/files/${f.id}/download?download_frd=1&verifier=${f.verifier}`;
+  const { id, display_name, filename, updated_at, locked_for_user } = f;
+  return { id, display_name, filename, size: f.bytes.length, "content-type": f["content-type"], updated_at, locked_for_user, url };
+}
+
+/** Files and modules of the student's courses. */
+function handleFiles(req, res, url, path, myCourses) {
+  const m = /^\/api\/v1\/courses\/(\d+)\/(files|modules)(?:\/(\d+))?(\/items)?$/.exec(path);
+  if (!m) return notFound(res);
+  const course = myCourses.find((c) => c.id === Number(m[1]));
+  if (!course) return notFound(res);
+  const [, , kind, sub, items] = m;
+  if (kind === "files" && !items) {
+    if (sub) {
+      const f = courseFiles.files.find((x) => x.course === course.id && x.id === Number(sub));
+      return f ? send(res, 200, fileJson(req, f)) : notFound(res);
+    }
+    // A hidden Files tab: Canvas answers a student like this, though the token is fine.
+    if (courseFiles.hiddenFiles.has(course.id)) return send(res, 401, { status: "unauthorized", errors: [{ message: "user not authorized to perform that action" }] });
+    const types = url.searchParams.getAll("content_types[]");
+    const rows = courseFiles.files.filter((f) => f.course === course.id && f.inFiles && (types.length === 0 || types.includes(f["content-type"])));
+    return sendPage(req, res, url, rows.map((f) => fileJson(req, f)));
+  }
+  if (kind === "modules") {
+    const itemsOf = (mod) => mod.fileIds.map((id, i) => ({ id: mod.id * 100 + i, type: "File", content_id: id, title: courseFiles.files.find((f) => f.id === id).display_name }));
+    const mods = courseFiles.modules.filter((x) => x.course === course.id);
+    if (sub && items) {
+      const mod = mods.find((x) => x.id === Number(sub));
+      return mod ? sendPage(req, res, url, itemsOf(mod)) : notFound(res);
+    }
+    if (sub) return notFound(res);
+    const withItems = url.searchParams.getAll("include[]").includes("items");
+    return sendPage(req, res, url, mods.map((mod) => ({ id: mod.id, name: mod.name, ...(withItems && mod.inline ? { items: itemsOf(mod) } : {}) })));
+  }
+  return notFound(res);
+}
+
+/** /files/:id/download: with the file's verifier or a valid token, redirects to the file store. */
+function handleDownload(req, res, url) {
+  const id = Number(/^\/files\/(\d+)\/download$/.exec(url.pathname)[1]);
+  const f = courseFiles.files.find((x) => x.id === id && !x.locked_for_user);
+  if (!f) return notFound(res);
+  const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+  const student = studentForToken(token);
+  if (url.searchParams.get("verifier") !== f.verifier && !(student && student.courseIds.includes(f.course))) return unauthorized(res);
+  const host = (req.headers.host ?? "localhost").replace(/:\d+$/, "");
+  const sig = storeSignature(f);
+  return send(res, 302, "", { Location: `http://${host}:${PORT + 1}/blob/${f.id}/${encodeURIComponent(f.filename)}?sig=${sig}` });
+}
+
+const storeKey = rand();
+const storeSignature = (f) => `${f.id}-${storeKey}`;
+
+/** The file store: serves a file for a good signature, and refuses any request with a token. */
+const store = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://store");
+  console.log(`store ${req.method} ${url.pathname}${req.headers.authorization ? " (refused: Authorization header)" : ""}`);
+  if (req.headers.authorization) return send(res, 400, { error: "Only one auth mechanism allowed" });
+  const m = /^\/blob\/(\d+)\//.exec(url.pathname);
+  const f = m && courseFiles.files.find((x) => x.id === Number(m[1]));
+  if (!f || req.method !== "GET" || url.searchParams.get("sig") !== storeSignature(f)) return send(res, 403, { error: "AccessDenied" });
+  res.writeHead(200, { "Content-Type": f["content-type"], "Content-Length": f.bytes.length });
+  res.end(f.bytes);
+});
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -278,6 +390,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/login/oauth2/auth" && req.method === "GET") return handleAuthorize(req, res, url);
     if (url.pathname === "/login/oauth2/token" && (req.method === "POST" || req.method === "DELETE")) return await handleToken(req, res);
     if (url.pathname.startsWith("/api/v1/") && req.method === "GET") return handleApi(req, res, url);
+    if (/^\/files\/\d+\/download$/.test(url.pathname) && req.method === "GET") return handleDownload(req, res, url);
     if (url.pathname === "/") return send(res, 200, "<!doctype html><title>Mock Canvas</title><p>Mock Canvas is running.</p>");
     send(res, 404, { errors: [{ message: "Not found" }] });
   } catch (err) {
@@ -286,6 +399,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
+store.listen(PORT + 1, "0.0.0.0");
 server.listen(PORT, "0.0.0.0", () => {
   const addresses = Object.values(networkInterfaces())
     .flat()

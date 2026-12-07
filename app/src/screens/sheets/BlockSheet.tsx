@@ -5,6 +5,7 @@ import type { StudyBlock } from '../../api/types';
 import { dayLabel, timeLabel } from '../../dates';
 import { Button, DateTimeField, ErrorBanner, Stepper, Tag } from '../../ui/kit';
 import { radius, space, type, useTokens } from '../../ui/tokens';
+import { lastQuizLabel } from '../../viewmodels/topics';
 
 const MAX_HOURS = 40;
 
@@ -86,6 +87,20 @@ export function BlockSheet({
               </Text>
             ) : null}
 
+            {exam && block.reviewTopics && block.reviewTopics.length > 0 ? (
+              <View style={styles.review}>
+                <Text style={[type.bodyStrong, { color: colors.text }]}>Topics to review</Text>
+                {block.reviewTopics.map((t) => (
+                  <View key={t.id} style={styles.reviewRow}>
+                    <Text style={[type.body, styles.hoursLabel, { color: colors.text }]} numberOfLines={1}>
+                      {t.name}
+                    </Text>
+                    <Text style={[type.meta, { color: colors.text2 }]}>{lastQuizLabel(t.lastResult)}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
             {block.state === 'proposed' ? <Button title="Accept" busy={busy} onPress={() => run(onAccept)} /> : null}
             <Button title="Move" variant="secondary" onPress={() => setMoving((m) => !m)} />
             {moving ? (
@@ -127,6 +142,8 @@ const styles = StyleSheet.create({
   body: { padding: space.lg, gap: space.sm },
   grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: space.xs },
   move: { gap: space.sm },
+  review: { gap: space.xs, paddingVertical: space.xs },
+  reviewRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
   hoursRow: {
     flexDirection: 'row',
     alignItems: 'center',

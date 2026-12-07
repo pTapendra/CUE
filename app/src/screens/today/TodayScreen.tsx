@@ -15,6 +15,7 @@ import {
   DayStrip,
   EmptyState,
   ErrorBanner,
+  InboxButton,
   ListRow,
   ProfileButton,
   SectionHeader,
@@ -24,6 +25,7 @@ import {
 } from '../../ui/kit';
 import { type CourseColor, space, type, useTokens } from '../../ui/tokens';
 import { blockMeta, type UpNext, upNextLabel, weekMarks, whenLabel } from '../../viewmodels/today';
+import { useReminders } from '../../notifications/RemindersProvider';
 import { useSync } from '../../viewmodels/useSync';
 import { useToday } from '../../viewmodels/useToday';
 import { CanvasLoginSheet } from '../CanvasLoginScreen';
@@ -39,6 +41,7 @@ export function TodayScreen({ navigation }: TabScreenProps<'Today'>) {
   const { colors, courses: palette, unknown } = useTokens();
   const vm = useToday();
   const sync = useSync();
+  const reminders = useReminders();
   const toast = useToast();
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
   const [moving, setMoving] = useState<StudyBlock | null>(null);
@@ -86,6 +89,7 @@ export function TodayScreen({ navigation }: TabScreenProps<'Today'>) {
           </Text>
           <View style={styles.actions}>
             <SyncButton busy={sync.busy} inSync={sync.inSync} connected={sync.connected} onSync={sync.sync} onConnect={sync.connect} />
+            <InboxButton count={reminders.inbox.length} onPress={() => navigation.navigate('Inbox')} />
             <ProfileButton onPress={() => navigation.navigate('Settings')} />
           </View>
         </View>

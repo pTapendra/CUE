@@ -21,6 +21,11 @@ function fakeFetch(pages: Record<string, { body: unknown; link?: string; status?
   return { impl, calls };
 }
 
+/** Whether one of the scopes Cue's login asks for lets a token GET this path (dynamic segments match any one segment). */
+function allowedByLoginScopes(path: string): boolean {
+  return CANVAS_SCOPES.some((scope) => new RegExp(`^${scope.replace("url:GET|", "").replace(/:[a-z_]+/g, "[^/]+")}$`).test(path));
+}
+
 describe("HttpCanvasClient", () => {
   it("whoAmI asks /api/v1/users/self with the token", async () => {
     const base = "https://school.instructure.com";
@@ -142,12 +147,47 @@ describe("HttpCanvasClient", () => {
     await client.listCalendarEvents(["3"], new Date(0), new Date());
     await client.listAllCalendarEvents(["3"]);
     // whoAmI is left out: only the token form uses it, and a pasted token has no scopes.
-    const allowed = CANVAS_SCOPES.map((scope) => new RegExp(`^${scope.replace("url:GET|", "").replace(/:[a-z_]+/g, "[^/]+")}$`));
     for (const call of calls) {
       const path = new URL(call.url).pathname;
-      expect(allowed.some((re) => re.test(path)), path).toBe(true);
+      expect(allowedByLoginScopes(path), path).toBe(true);
     }
     expect(calls.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("every request an import makes with the token is allowed by Cue's login scopes, the download included", async () => {
+    // Canvas leaves the verifier out of file addresses when it wants apps to download with their token.
+    const download = "https://s.edu/files/4/download?download_frd=1";
+    const { impl, calls } = fakeFetch({
+      "https://s.edu/api/v1/courses/3/files/4": {
+        body: {
+          id: 4,
+          display_name: "Week 5 - Testing.pptx",
+          filename: "Week_5_-_Testing.pptx",
+          size: 2048,
+          "content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          updated_at: "2026-11-30T12:00:00Z",
+          url: download,
+          locked: false,
+          locked_for_user: false,
+        },
+      },
+      "https://s.edu/api/v1/courses/3/files": { body: [] },
+      "https://s.edu/api/v1/courses/3/modules/9/items": { body: [] },
+      "https://s.edu/api/v1/courses/3/modules": { body: [] },
+      "https://s.edu/files/4/download": { body: "slides" },
+    });
+    const client = new HttpCanvasClient("https://s.edu", "t", impl);
+    await client.listCourseFiles("3");
+    await client.listModules("3");
+    await client.listModuleItems("3", "9");
+    const file = await client.getCourseFile("3", "4");
+    await client.download(file!.url, 1_000_000);
+    const withToken = calls.filter((c) => c.auth === "Bearer t");
+    expect(withToken.map((c) => new URL(c.url).pathname)).toContain("/files/4/download");
+    for (const call of withToken) {
+      const path = new URL(call.url).pathname;
+      expect(allowedByLoginScopes(path), path).toBe(true);
+    }
   });
 
   it("parses Link headers", () => {

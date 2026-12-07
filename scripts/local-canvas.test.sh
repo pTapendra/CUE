@@ -646,6 +646,17 @@ OTHER=1" "$(cat "$T/.env")"
   assert_contains "kept while the file exists" ":docker-compose.cue-ngrok.yml" "$(cat "$T/.env")"
 }
 
+# Canvas sends a download to its own domain unless the request came in on it,
+# so with ngrok the ngrok address must be that domain.
+test_write_ngrok_compose_makes_the_address_canvas_domain() {
+  write_ngrok_compose "$T" "old-name.ngrok-free.dev"
+  write_ngrok_compose "$T" "new-name.ngrok-free.dev"
+  assert_eq "Canvas's domain" "new-name.ngrok-free.dev" \
+    "$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).dig("development", "domain")' "$T/cue-domain.yml" 2>/dev/null)"
+  assert_contains "mounted over Canvas's domain.yml" \
+    "./cue-domain.yml:/usr/src/app/config/domain.yml:ro" "$(cat "$T/docker-compose.cue-ngrok.yml")"
+}
+
 test_ngrok_compose_header_explains_the_undo() {
   write_ngrok_compose "$T" "x.ngrok-free.dev"
   assert_contains "mentions .env" "COMPOSE_FILE" "$(cat "$T/docker-compose.cue-ngrok.yml")"
@@ -745,7 +756,7 @@ test_scopes_match_the_servers() {
   ts="$(sed -n '/CANVAS_SCOPES = \[/,/\] as const/p' "$HERE/../server/src/canvas/CanvasLogin.ts" |
     sed -n 's/^ *"\(url:[^"]*\)",$/\1/p' | sort)"
   script="$(printf '%s\n' $CUE_SCOPES | sort)"
-  assert_eq "three scopes found" "3" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
+  assert_eq "eight scopes found" "8" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
   assert_eq "same scopes" "$ts" "$script"
 }
 
@@ -776,9 +787,12 @@ test_ensure_cue_login_writes_settings_and_never_prints_the_secret() {
   assert_contains "scope: courses" "url:GET|/api/v1/courses " "$log"
   assert_contains "scope: assignments" "url:GET|/api/v1/courses/:course_id/assignments" "$log"
   assert_contains "scope: calendar events" "url:GET|/api/v1/calendar_events" "$log"
+  assert_contains "scope: course files" "url:GET|/api/v1/courses/:course_id/files/:id" "$log"
+  assert_contains "scope: module items" "url:GET|/api/v1/courses/:course_id/modules/:module_id/items" "$log"
   assert_contains "makes a deactivated key active again" 'key.workflow_state = "active"' "$log"
   assert_contains "says what it does" "Setting up Canvas login for Cue (about a minute)..." "$(cat "$T/out")"
   assert_contains "says to restart" "Restart Cue's server so it picks up Canvas login." "$(cat "$T/out")"
+  assert_eq "remembers the key's scopes" "$CUE_SCOPES" "$(cat "$T/canvas/.cue-key-scopes")"
   case "$(cat "$T/out")" in *s3cr*) assert_eq "secret not printed" "hidden" "printed" ;; esac
 }
 
@@ -786,6 +800,7 @@ test_ensure_cue_login_skips_when_already_set_up() {
   export CUE_SERVER_ENV="$T/server.env"
   mkdir -p "$T/canvas"
   printf 'CUE_SECRET_KEY=k\nCUE_CANVAS_URL=https://my-name.ngrok-free.dev\nCUE_CANVAS_CLIENT_ID=10000000000001\nCUE_CANVAS_CLIENT_SECRET=s3cr\n' >"$CUE_SERVER_ENV"
+  printf '%s\n' "$CUE_SCOPES" >"$T/canvas/.cue-key-scopes"
   local before
   before="$(cat "$CUE_SERVER_ENV")"
   stub docker 'echo "$*" >>"$T/docker.log"'
@@ -796,6 +811,35 @@ test_ensure_cue_login_skips_when_already_set_up() {
   assert_eq "login ready" "1" "$CUE_LOGIN_READY"
   assert_eq "docker not called" "" "$(cat "$T/docker.log" 2>/dev/null)"
   assert_eq "file unchanged" "$before" "$(cat "$CUE_SERVER_ENV")"
+}
+
+# A key made by an older Cue (no scopes file, or fewer scopes) is updated in
+# place, even when the address hasn't changed.
+test_ensure_cue_login_updates_a_key_with_older_scopes() {
+  export CUE_SERVER_ENV="$T/server.env"
+  mkdir -p "$T/canvas"
+  printf 'CUE_SECRET_KEY=k\nCUE_CANVAS_URL=https://my-name.ngrok-free.dev\nCUE_CANVAS_CLIENT_ID=10000000000001\nCUE_CANVAS_CLIENT_SECRET=s3cr\n' >"$CUE_SERVER_ENV"
+  stub docker 'echo "$*" >>"$T/docker.log"; echo "CUE_KEY 10000000000001 s3cr"'
+  stub curl 'printf 302'
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >"$T/out" 2>&1
+  assert_eq "status" "0" "$?"
+  assert_true "no scopes file: key step ran" test -s "$T/docker.log"
+  assert_contains "with the new scopes" "url:GET|/api/v1/courses/:course_id/modules/:module_id/items" "$(cat "$T/docker.log")"
+  assert_contains "says why" "updating Cue's key in Canvas" "$(cat "$T/out")"
+  assert_contains "says to log in again" "log in to Canvas again in Cue" "$(cat "$T/out")"
+  assert_eq "login ready" "1" "$CUE_LOGIN_READY"
+  assert_eq "address kept" "https://my-name.ngrok-free.dev" "$(env_get "$CUE_SERVER_ENV" CUE_CANVAS_URL)"
+  assert_eq "remembers the scopes" "$CUE_SCOPES" "$(cat "$T/canvas/.cue-key-scopes")"
+
+  rm -f "$T/docker.log"
+  printf 'url:GET|/api/v1/courses\n' >"$T/canvas/.cue-key-scopes"
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >/dev/null 2>&1
+  assert_true "fewer scopes: key step ran" test -s "$T/docker.log"
+
+  rm -f "$T/docker.log"
+  ensure_cue_login "$T/canvas" "https://my-name.ngrok-free.dev" >"$T/out" 2>&1
+  assert_eq "then it skips" "Canvas login for Cue is already set up." "$(cat "$T/out")"
+  assert_eq "docker not called" "" "$(cat "$T/docker.log" 2>/dev/null)"
 }
 
 test_ensure_cue_login_sets_up_again_for_a_new_address_or_a_forgotten_key() {
@@ -858,7 +902,7 @@ fake_seed_output() {
     "Diego Alvarez" diego.alvarez@students.cue.demo diego-cue2026 7 "CS 4513; STAT 3303" \
     "Hannah Schmidt" hannah.schmidt@students.cue.demo hannah-cue2026 8 "CS 4350; CS 4513; STAT 3303" \
     "Wei Chen" wei.chen@students.cue.demo wei-cue2026 9 "CS 4350; STAT 3303"
-  printf 'CUE_COURSES\t3\n'
+  printf 'CUE_COURSES\t3\nCUE_FILES\t5\n'
 }
 
 test_seed_accounts_file_defaults_to_the_seed_folder() {
@@ -943,7 +987,7 @@ esac'
   out="$(cat "$T/out")"
   log="$(cat "$T/docker.log")"
   assert_contains "says what it does" "Adding demo courses and accounts (about a minute)..." "$out"
-  assert_contains "summary" "Demo data ready: 3 courses, 3 teachers, 6 students." "$out"
+  assert_contains "summary" "Demo data ready: 3 courses, 3 teachers, 6 students, 5 slide files." "$out"
   assert_contains "file path" "Accounts and passwords: $file" "$out"
   assert_eq "header and nine accounts" "10" "$(wc -l <"$file" | tr -d ' ')"
   assert_eq "header" "role,name,email,password,canvas_user_id,courses" "$(head -n 1 "$file")"
@@ -952,9 +996,25 @@ esac'
   assert_contains "passes the Mac's time zone" "-e CUE_SEED_TZ=" "$log"
   assert_contains "runs rails in the web container" "web bundle exec rails runner" "$log"
   assert_contains "passes the loader from scripts/" "$(head -n 1 "$HERE/local-canvas-seed.rb")" "$log"
-  assert_eq "sends the data from seed/ on stdin" "$(cat "$HERE/../seed/local-canvas-seed.yml")" "$(cat "$T/stdin")"
+  assert_eq "sends the data from seed/ on stdin, then the files" "$(cat "$HERE/../seed/local-canvas-seed.yml")" \
+    "$(sed '/^--- # cue-seed-files$/,$d' "$T/stdin")"
+  assert_contains "with every slide file" '"CS 4513/Normalization.pdf":"JVBERi' "$(cat "$T/stdin")"
+  assert_contains "PowerPoint too" '"CS 4350/Week 5 - Testing.pptx":"UEsDB' "$(cat "$T/stdin")"
   assert_contains "passes the seed's Ruby" "cue-demo-term" "$log"
   case "$out" in *"Rails noise"*) assert_eq "Canvas's other output hidden" "hidden" "shown" ;; esac
+}
+
+test_seed_stops_when_the_slide_files_cant_be_made() {
+  seed_world
+  printf 'old\n' >"$T/local-canvas-accounts.csv"
+  stub node 'exit 1'
+  stub docker 'echo "docker $*" >>"$T/docker.log"
+case "$*" in "compose ps"*) echo web ;; esac'
+  bash "$SEED_SCRIPT" >"$T/out" 2>&1
+  assert_eq "status" "1" "$?"
+  assert_contains "says why" "Couldn't make the demo slide files" "$(cat "$T/out")"
+  case "$(cat "$T/docker.log")" in *"compose exec"*) assert_eq "Ruby not run" "not run" "run" ;; esac
+  assert_eq "old file kept" "old" "$(cat "$T/local-canvas-accounts.csv")"
 }
 
 test_seed_failure_keeps_the_old_file_and_shows_canvas_error() {

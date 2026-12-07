@@ -1,14 +1,28 @@
 import type {
+  AnswerMarked,
+  CanvasFile,
   CanvasLoginStart,
+  FlagReason,
   ConnectionStatus,
   Course,
+  ImportResult,
   Item,
   ItemInput,
   ItemStatus,
+  Material,
+  MaterialDetail,
+  MaterialInput,
+  MaterialSaved,
   Overview,
   PlannerSettings,
+  QuizResult,
+  QuizStarted,
+  ReminderList,
+  ReminderSettings,
   SyncCounts,
   SyncPreview,
+  Topic,
+  TopicSummary,
   Week,
 } from './types';
 
@@ -20,6 +34,15 @@ export interface TokenStore {
 }
 
 const TOKEN_KEY = 'cue.deviceToken';
+
+/**
+ * What a change saved through the client may affect: `schedule` (items, blocks, study times, a confirmed sync, or
+ * reminders), or `account` (the phone now uses another account, or none).
+ */
+export type ApiChange = { kind: 'schedule'; method: string; path: string } | { kind: 'account' };
+
+/** Requests whose success can change the student's reminders. */
+const SCHEDULE_CHANGES = /^\/api\/(blocks|items|canvas\/sync\/confirm|planner\/settings|reminders)(\/|$)/;
 
 export class ApiError extends Error {
   constructor(
@@ -54,6 +77,22 @@ export function friendlyMessage(err: unknown): string {
         return err.message;
       case 'invalid_request':
         return 'Some details are not valid. Please check and try again.';
+      case 'unreadable_file':
+      case 'file_too_large':
+      case 'already_added':
+      case 'canvas_file_locked':
+      case 'canvas_file_gone':
+      case 'not_canvas_course':
+        return err.message;
+      case 'topic_exists':
+        return 'This course already has a topic with that name.';
+      case 'quiz_limit':
+      case 'questions_unavailable':
+        return err.message;
+      case 'already_answered':
+        return 'This question has already been answered.';
+      case 'invalid_quiet_hours':
+        return err.message;
       default:
         return err.message || 'Something went wrong.';
     }
@@ -74,6 +113,7 @@ export class ApiClient {
   private generation = 0;
   /** The `ensureAccount` running now, shared by everyone who asks during the same generation. */
   private loading: { generation: number; done: Promise<void> } | null = null;
+  private readonly changeListeners = new Set<(change: ApiChange) => void>();
 
   constructor(
     private readonly baseUrl: string,
@@ -109,6 +149,21 @@ export class ApiClient {
     await this.store.setItem(TOKEN_KEY, this.token);
   }
 
+  /**
+   * Calls `listener` after each saved change that can affect reminders, and whenever the phone changes account.
+   * Returns a function that stops it.
+   */
+  onChange(listener: (change: ApiChange) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private announce(change: ApiChange): void {
+    for (const listener of [...this.changeListeners]) listener(change);
+  }
+
   getConnection() {
     return this.call<ConnectionStatus>('GET', '/api/canvas/connection');
   }
@@ -134,6 +189,7 @@ export class ApiClient {
     this.token = deviceToken;
     this.generation++;
     await this.store.setItem(TOKEN_KEY, deviceToken);
+    this.announce({ kind: 'account' });
     return { ...status, switched: true };
   }
 
@@ -184,6 +240,7 @@ export class ApiClient {
   async forgetDevice(): Promise<void> {
     this.token = null;
     this.generation++;
+    this.announce({ kind: 'account' });
     await this.store.removeItem(TOKEN_KEY);
   }
 
@@ -234,7 +291,118 @@ export class ApiClient {
     return this.call<void>('DELETE', `/api/items/${id}`);
   }
 
+  listTopics(courseId: string) {
+    return this.call<{ topics: TopicSummary[] }>('GET', `/api/courses/${courseId}/topics`);
+  }
+
+  addTopic(courseId: string, name: string) {
+    return this.call<Topic>('POST', `/api/courses/${courseId}/topics`, { name });
+  }
+
+  renameTopic(id: string, name: string) {
+    return this.call<Topic>('PATCH', `/api/topics/${id}`, { name });
+  }
+
+  deleteTopic(id: string) {
+    return this.call<void>('DELETE', `/api/topics/${id}`);
+  }
+
+  getTopic(id: string) {
+    return this.call<{ topic: Topic; materials: Material[] }>('GET', `/api/topics/${id}`);
+  }
+
+  courseMaterial(courseId: string) {
+    return this.call<{ materials: Material[] }>('GET', `/api/courses/${courseId}/material`);
+  }
+
+  getMaterial(id: string) {
+    return this.call<MaterialDetail>('GET', `/api/materials/${id}`);
+  }
+
+  /**
+   * Adds material (`id` null) or changes it. The note, the exam and the topic always go with it; a new slide file
+   * goes as a multipart upload, sent from the phone's copy of the file.
+   */
+  saveMaterial(id: string | null, input: MaterialInput) {
+    if (id && input.canvasFileId) {
+      const { topic, note, examId, canvasFileId } = input;
+      return this.call<MaterialSaved>('PATCH', `/api/materials/${id}`, { ...topic, note, examId, canvasFileId });
+    }
+    const form = new FormData();
+    if ('topicId' in input.topic) form.append('topicId', input.topic.topicId);
+    else {
+      form.append('courseId', input.topic.courseId);
+      form.append('topicName', input.topic.topicName);
+    }
+    form.append('note', input.note);
+    form.append('examId', input.examId ?? '');
+    if (input.slides) {
+      // Expo's fetch reads the file through `bytes`; React Native's own fetch would send the file at `uri`.
+      const { uri, name, mimeType: type, bytes } = input.slides;
+      form.append('slides', (bytes ? { uri, name, type, bytes } : { uri, name, type }) as unknown as Blob);
+    } else if (input.slides === null && id) {
+      form.append('removeSlides', '1');
+    }
+    return this.call<MaterialSaved>(id ? 'PATCH' : 'POST', id ? `/api/materials/${id}` : '/api/materials', form);
+  }
+
+  /** The course's files in Canvas that Cue can import; `topicId` marks the ones that topic already has. */
+  canvasFiles(courseId: string, topicId: string | null) {
+    const query = topicId ? `?topicId=${encodeURIComponent(topicId)}` : '';
+    return this.call<{ files: CanvasFile[] }>('GET', `/api/courses/${courseId}/canvas-files${query}`);
+  }
+
+  /** Adds each Canvas file as its own material; a note goes only with a single file. */
+  importMaterial(input: { topic: MaterialInput['topic']; examId: string | null; note: string | null; canvasFileIds: string[] }) {
+    const { topic, ...rest } = input;
+    return this.call<{ results: ImportResult[] }>('POST', '/api/materials/import', { ...topic, ...rest });
+  }
+
+  startQuiz(input: { courseId: string; examId: string | null; materialIds: string[]; count: number }) {
+    return this.call<QuizStarted>('POST', '/api/quizzes', input);
+  }
+
+  answerQuestion(quizId: string, questionId: string, choice: number) {
+    return this.call<AnswerMarked>('POST', `/api/quizzes/${quizId}/questions/${questionId}/answer`, { choice });
+  }
+
+  /** Flags a question so it doesn't count; the reason is optional. */
+  flagQuestion(quizId: string, questionId: string, reason: FlagReason | null) {
+    return this.call<void>('POST', `/api/quizzes/${quizId}/questions/${questionId}/flag`, { reason });
+  }
+
+  quizResult(quizId: string) {
+    return this.call<QuizResult>('GET', `/api/quizzes/${quizId}/result`);
+  }
+
+  deleteMaterial(id: string) {
+    return this.call<void>('DELETE', `/api/materials/${id}`);
+  }
+
+  reminders() {
+    return this.call<ReminderList>('GET', '/api/reminders');
+  }
+
+  saveReminderSettings(settings: Pick<ReminderSettings, 'enabled' | 'quietStart' | 'quietEnd'>) {
+    return this.call<{ settings: ReminderSettings }>('PUT', '/api/reminders/settings', settings);
+  }
+
+  /** Sets the item's status from a follow-up ("How did it go?"). */
+  answerReminder(id: string, status: ItemStatus) {
+    return this.call<{ item: Item }>('POST', `/api/reminders/${id}/answer`, { status });
+  }
+
+  dismissReminder(id: string) {
+    return this.call<void>('POST', `/api/reminders/${id}/dismiss`);
+  }
+
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const result = await this.send<T>(method, path, body);
+    if (method !== 'GET' && SCHEDULE_CHANGES.test(path)) this.announce({ kind: 'schedule', method, path });
+    return result;
+  }
+
+  private async send<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.token) await this.ensureAccount();
     const sentWith = this.token;
     try {
@@ -253,14 +421,23 @@ export class ApiClient {
 
   private async raw(method: string, path: string, body: unknown, auth: boolean): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    // A form sets its own content type, with the boundary between its parts.
+    const form = body instanceof FormData;
+    if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
     if (auth && this.token) headers.Authorization = `Bearer ${this.token}`;
 
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+      });
+    } catch (err) {
+      // The student only sees "Cannot reach the Cue server"; a developer sees why the request failed.
+      if (__DEV__ && process.env.NODE_ENV !== 'test') console.warn(`${method} ${path} failed:`, err);
+      throw err;
+    }
     if (res.status === 204) return undefined;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

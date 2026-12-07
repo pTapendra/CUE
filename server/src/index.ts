@@ -6,10 +6,19 @@ import { HttpCanvasClient } from "./canvas/HttpCanvasClient.js";
 import { CanvasReaderRepository } from "./canvasReader/CanvasReaderRepository.js";
 import { CanvasReaderService } from "./canvasReader/CanvasReaderService.js";
 import { loadConfig } from "./config.js";
+import { MaterialRepository } from "./materials/MaterialRepository.js";
+import { MaterialService } from "./materials/MaterialService.js";
 import { openDb } from "./db.js";
 import { PLANNER_DEFAULTS } from "./planner/config.js";
 import { PlannerRepository } from "./planner/PlannerRepository.js";
 import { PlannerService } from "./planner/PlannerService.js";
+import { ProgressRepository } from "./progress/ProgressRepository.js";
+import { ProgressService } from "./progress/ProgressService.js";
+import { chooseGenerator } from "./quiz/chooseGenerator.js";
+import { QuizRepository } from "./quiz/QuizRepository.js";
+import { QuizService } from "./quiz/QuizService.js";
+import { ReminderRepository } from "./reminders/ReminderRepository.js";
+import { ReminderService } from "./reminders/ReminderService.js";
 import { ScheduleRepository } from "./schedule/ScheduleRepository.js";
 import { ScheduleService } from "./schedule/ScheduleService.js";
 
@@ -27,8 +36,11 @@ const schedule = new ScheduleService(new ScheduleRepository(db), {
   defaultStudyMinutes: PLANNER_DEFAULTS.studyMinutes,
   blockMinutes: PLANNER_DEFAULTS.blockMinutes,
 });
-const planner = new PlannerService(new PlannerRepository(db), schedule);
+const progress = new ProgressService(new ProgressRepository(db));
+const planner = new PlannerService(new PlannerRepository(db), schedule, { progress });
 schedule.onChange((id) => planner.replan(id));
+const reminders = new ReminderService(new ReminderRepository(db), schedule, { timeZoneOf: (id) => planner.getSettings(id).timeZone });
+schedule.onSaved((id) => reminders.rebuild(id));
 const accounts = new AccountService(new AccountRepository(db), config.secretKey);
 const canvasReader = new CanvasReaderService(
   new CanvasReaderRepository(db),
@@ -42,7 +54,17 @@ const canvasReader = new CanvasReaderService(
   },
 );
 
-const app = createApp({ accounts, canvasReader, schedule, planner });
+const materials = new MaterialService(new MaterialRepository(db), schedule);
+
+const generator = chooseGenerator(config.questions);
+console.log(generator.name === "claude" ? `Quiz questions from ${config.questions.model}` : "Quiz questions made offline (CUE_QUESTION_API_KEY is not set)");
+const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, progress, {
+  timeZoneOf: (id) => planner.getSettings(id).timeZone,
+  maxChars: config.questions.maxChars,
+  maxPerDay: config.questions.maxPerDay,
+});
+
+const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress, reminders }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);

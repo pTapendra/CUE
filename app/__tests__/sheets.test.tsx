@@ -203,6 +203,31 @@ describe('block sheet', () => {
     await act(async () => r.unmount());
   });
 
+  it('lists the topics to review, weakest first, only for an exam block that has them', async () => {
+    const noop = async () => true;
+    const reviewTopics = [
+      { id: 't-uml', name: 'UML', lastResult: { right: 1, answered: 4, quizAt: 'x' } },
+      { id: 't-pat', name: 'Patterns', lastResult: { right: 3, answered: 4, quizAt: 'x' } },
+    ];
+    const sheet = (block: StudyBlock) => (
+      <BlockSheet block={block} studyHours={6} onAccept={noop} onReject={noop} onMove={noop} onStudyHours={noop} onClose={() => {}} />
+    );
+    let r!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      r = ReactTestRenderer.create(sheet({ ...statsBlock, reviewTopics }));
+    });
+    const shown = texts(r.root);
+    const at = shown.indexOf('Topics to review');
+    expect(at).toBeGreaterThan(-1);
+    expect(shown.slice(at + 1, at + 5)).toEqual(['UML', 'Last quiz: 1 of 4 right', 'Patterns', 'Last quiz: 3 of 4 right']);
+
+    for (const block of [statsBlock, { ...statsBlock, reviewTopics: [] }, { ...statsBlock, itemKind: 'assignment' as const, reviewTopics }]) {
+      await act(async () => r.update(sheet(block)));
+      expect(texts(r.root)).not.toContain('Topics to review');
+    }
+    await act(async () => r.unmount());
+  });
+
   it('opens with the time picker shown when it is opened to move the block', async () => {
     const noop = async () => true;
     const moved: string[] = [];

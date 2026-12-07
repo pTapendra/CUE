@@ -3,14 +3,15 @@
 # runner and sends the YAML on stdin.
 #
 # It creates, or brings up to date, one semester: published courses, teachers
-# and students with active enrollments, and in each course assignments, a quiz
-# and calendar events. Every date is a whole number of days from the day it
+# and students with active enrollments, and in each course assignments, a quiz,
+# calendar events, and slide files in Files and modules for Cue's Import from
+# Canvas. Every date is a whole number of days from the day it
 # runs, in the Mac's time zone (CUE_SEED_TZ), so running it again moves
 # everything to the new day.
 #
 # It finds its term, courses and people again by their cue-demo- SIS IDs, and
-# assignments, quizzes and events by title within those courses, so nothing is
-# ever duplicated. It changes nothing else: if a seed email already belongs to
+# assignments, quizzes and events by title within those courses, and files and
+# modules by name, so nothing is ever duplicated. It changes nothing else: if a seed email already belongs to
 # a user without the seed's SIS ID, it stops before changing anything.
 # Everything is saved in one transaction, so a failure changes nothing.
 #
@@ -18,16 +19,25 @@
 #   CUE_ACCOUNT  role  name  email  password  canvas_user_id  course codes ("; ")
 # and then
 #   CUE_COURSES  number of courses
+#   CUE_FILES    number of slide files
+#
+# The files' bytes come after the YAML on stdin: a marker line, then JSON from
+# scripts/demo-files.mjs ({ "files": { "<course code>/<file name>": base64 } }).
 
+require "base64"
+require "json"
 require "yaml"
 
 module CueDemoSeed
+  PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   ZONE = ActiveSupport::TimeZone[ENV["CUE_SEED_TZ"].to_s] || ActiveSupport::TimeZone["UTC"]
   TODAY = ZONE.today
 
   module_function
 
-  def run(data)
+  FILES_MARKER = "--- # cue-seed-files"
+
+  def run(data, blobs)
     account = Account.default
     accounts = data.fetch(:accounts)
     course_data = data.fetch(:courses)
@@ -50,6 +60,7 @@ module CueDemoSeed
         c[:assignments].each { |a| seed_assignment(course, a) }
         seed_quiz(course, c[:quiz], data.fetch(:quiz_question_points))
         c[:events].each { |e| seed_event(course, e) }
+        seed_files(course, c, blobs)
       end
     end
 
@@ -58,6 +69,7 @@ module CueDemoSeed
             p[:codes].join("; ")].join("\t")
     end
     puts "CUE_COURSES\t#{course_data.size}"
+    puts "CUE_FILES\t#{course_data.sum { |c| (c[:files] || []).size }}"
   end
 
   def person(accounts, name, role, codes)
@@ -218,9 +230,70 @@ module CueDemoSeed
     event.workflow_state = "active"
     event.save_without_broadcasting!
   end
+
+  # The course's slide files, each in its module (in the YAML's order), and
+  # its Files tab shown or hidden.
+  def seed_files(course, data, blobs)
+    set_files_tab(course, data[:files_tab_hidden] == true)
+    modules = {}
+    (data[:files] || []).each do |f|
+      key = "#{data[:code]}/#{f[:name]}"
+      bytes = blobs[key] or raise "No file bytes for #{key}: run scripts/local-canvas-seed.sh, not the Ruby alone."
+      attachment = seed_file(course, f, Base64.strict_decode64(bytes))
+      next unless f[:module]
+
+      mod = modules[f[:module]] ||= seed_module(course, f[:module], modules.size + 1)
+      add_to_module(mod, attachment)
+    end
+  end
+
+  def set_files_tab(course, hidden)
+    tabs = (course.tab_configuration || []).reject { |t| (t["id"] || t[:id]).to_i == Course::TAB_FILES }
+    tabs << { "id" => Course::TAB_FILES, "hidden" => true } if hidden
+    course.tab_configuration = tabs
+    course.save!
+  end
+
+  # The file in the course's top folder, found by name; uploaded the first
+  # time only. only_in_module makes it "only available with link" (hidden from
+  # students' Files list); locked locks it; days_ago dates it.
+  def seed_file(course, f, bytes)
+    type = f[:name].end_with?(".pptx") ? PPTX_TYPE : "application/pdf"
+    attachment = course.attachments.not_deleted.find_by(display_name: f[:name])
+    unless attachment
+      upload = Tempfile.new(["cue-seed", File.extname(f[:name])], binmode: true)
+      upload.write(bytes)
+      upload.rewind
+      attachment = course.attachments.build(folder: Folder.root_folders(course).first, display_name: f[:name])
+      attachment.uploaded_data = ActionDispatch::Http::UploadedFile.new(tempfile: upload, filename: f[:name], type: type)
+    end
+    attachment.content_type = type
+    attachment.file_state = f[:only_in_module] ? "hidden" : "available"
+    attachment.locked = f[:locked] == true
+    attachment.save!
+    attachment.update_columns(updated_at: day_at(-(f[:days_ago] || 0), 12, 0))
+    attachment
+  end
+
+  def seed_module(course, name, position)
+    mod = course.context_modules.not_deleted.find_by(name: name) || course.context_modules.build(name: name)
+    mod.position = position
+    mod.workflow_state = "active"
+    mod.save!
+    mod
+  end
+
+  # The file as a published item of the module, once.
+  def add_to_module(mod, attachment)
+    tag = mod.content_tags.not_deleted.find_by(content_type: "Attachment", content_id: attachment.id) ||
+          mod.add_item({ type: "attachment", id: attachment.id })
+    tag.workflow_state = "active"
+    tag.save!
+  end
 end
 
 text = $stdin.read
 abort "No demo data came in on stdin (expected seed/local-canvas-seed.yml)." if text.to_s.strip.empty?
+yaml, files = text.split(/^#{Regexp.escape(CueDemoSeed::FILES_MARKER)}$/, 2)
 Time.zone = CueDemoSeed::ZONE
-CueDemoSeed.run(YAML.safe_load(text, symbolize_names: true))
+CueDemoSeed.run(YAML.safe_load(yaml, symbolize_names: true), files ? JSON.parse(files).fetch("files") : {})

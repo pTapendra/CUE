@@ -404,6 +404,14 @@ gzip_proxied any;
 gzip_vary on;
 gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
 EOF
+  cat >"$1/cue-domain.yml" <<EOF
+# Written by Cue's scripts/local-canvas.sh: Canvas's own domain is the ngrok
+# address, because Canvas sends a file download to its own domain unless the
+# request came in on it, and canvas.docker can't be reached through ngrok.
+# Mounted over config/domain.yml by docker-compose.cue-ngrok.yml.
+development:
+  domain: "$2"
+EOF
   cat >"$1/$NGROK_COMPOSE_FILE" <<EOF
 # Written by Cue's scripts/local-canvas.sh so a phone can reach this Canvas
 # through ngrok. Rewritten on every start with ngrok. To undo, delete this
@@ -416,6 +424,7 @@ services:
       - "127.0.0.1:$CANVAS_PORT:80"
     volumes:
       - ./cue-gzip.conf:/usr/src/nginx/conf.d/cue-gzip.conf:ro
+      - ./cue-domain.yml:/usr/src/app/config/domain.yml:ro
 EOF
 }
 
@@ -588,8 +597,11 @@ expose_with_ngrok() {
 # settings into server/.env of this checkout. The secrets in that file (the
 # key's secret, CUE_SECRET_KEY) are never printed.
 
-# The scopes Cue's login asks for: read courses, assignments and calendar events.
-CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events"
+# The scopes Cue's login asks for: read courses, assignments, calendar events,
+# and a course's files and modules, and download a file (for Import from
+# Canvas: this Canvas leaves the verifier out of file addresses, so Cue
+# downloads with its token).
+CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events url:GET|/api/v1/courses/:course_id/files url:GET|/api/v1/courses/:course_id/files/:id url:GET|/api/v1/courses/:course_id/modules url:GET|/api/v1/courses/:course_id/modules/:module_id/items url:GET|/files/:file_id/download"
 
 # Run by rails runner in Canvas's web container. Reuses the key named Cue on the
 # root account (deleted keys don't count; a deactivated one is made active
@@ -683,8 +695,21 @@ create_cue_developer_key() { # canvas_dir
   printf '%s\n' "$key"
 }
 
+# The scopes Cue's key in this Canvas was last given, kept beside Canvas (like
+# the ngrok files), so start knows when a newer Cue needs more of them.
+key_scopes_file() { # canvas_dir
+  printf '%s\n' "$1/.cue-key-scopes"
+}
+
+# True when the key in this Canvas has exactly the scopes Cue asks for now.
+key_scopes_current() { # canvas_dir
+  [ "$(cat "$(key_scopes_file "$1")" 2>/dev/null)" = "$CUE_SCOPES" ]
+}
+
 # Sets up Canvas login for Cue, unless server/.env already has it for this
-# address and Canvas still knows the key. A failure only warns: Canvas stays up.
+# address, Canvas still knows the key, and the key has the scopes Cue asks for.
+# Otherwise it creates the key, or updates its scopes (same id and secret). A
+# failure only warns: Canvas stays up.
 ensure_cue_login() { # canvas_dir ngrok_url
   local file id creds
   CUE_LOGIN_READY=0 # set to 1 when login is set up, for the closing text of start
@@ -693,18 +718,31 @@ ensure_cue_login() { # canvas_dir ngrok_url
     id="$(env_get "$file" CUE_CANVAS_CLIENT_ID)"
     if [ "$(env_get "$file" CUE_CANVAS_URL)" = "$2" ] && [ -n "$id" ] &&
       [ -n "$(env_get "$file" CUE_CANVAS_CLIENT_SECRET)" ] && cue_key_known "$2" "$id"; then
-      say "Canvas login for Cue is already set up."
-      CUE_LOGIN_READY=1
-      return 0
-    fi
-    say "Setting up Canvas login for Cue (about a minute)..."
-    if creds="$(create_cue_developer_key "$1")" &&
-      env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
-      env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
-      env_set "$file" CUE_CANVAS_URL "$2"; then
-      say "Restart Cue's server so it picks up Canvas login."
-      CUE_LOGIN_READY=1
-      return 0
+      if key_scopes_current "$1"; then
+        say "Canvas login for Cue is already set up."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
+      say "This version of Cue reads more of Canvas: updating Cue's key in Canvas (about a minute)..."
+      if creds="$(create_cue_developer_key "$1")" &&
+        env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
+        env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
+        printf '%s\n' "$CUE_SCOPES" >"$(key_scopes_file "$1")"; then
+        say "Restart Cue's server, then log in to Canvas again in Cue: earlier logins don't have the new permissions."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
+    else
+      say "Setting up Canvas login for Cue (about a minute)..."
+      if creds="$(create_cue_developer_key "$1")" &&
+        env_set "$file" CUE_CANVAS_CLIENT_ID "${creds%% *}" &&
+        env_set "$file" CUE_CANVAS_CLIENT_SECRET "${creds#* }" &&
+        env_set "$file" CUE_CANVAS_URL "$2" &&
+        printf '%s\n' "$CUE_SCOPES" >"$(key_scopes_file "$1")"; then
+        say "Restart Cue's server so it picks up Canvas login."
+        CUE_LOGIN_READY=1
+        return 0
+      fi
     fi
   fi
   warn "Couldn't set up Canvas login for Cue. Students can still connect with an access token."

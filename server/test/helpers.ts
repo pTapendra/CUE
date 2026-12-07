@@ -8,9 +8,20 @@ import { FakeCanvasClient } from "../src/canvas/FakeCanvasClient.js";
 import { CanvasReaderRepository } from "../src/canvasReader/CanvasReaderRepository.js";
 import { CanvasReaderService } from "../src/canvasReader/CanvasReaderService.js";
 import { openDb } from "../src/db.js";
+import { MaterialRepository } from "../src/materials/MaterialRepository.js";
+import { MaterialService } from "../src/materials/MaterialService.js";
+import type { SlideReader } from "../src/materials/slides.js";
 import { PLANNER_DEFAULTS } from "../src/planner/config.js";
 import { PlannerRepository } from "../src/planner/PlannerRepository.js";
 import { PlannerService } from "../src/planner/PlannerService.js";
+import { ProgressRepository } from "../src/progress/ProgressRepository.js";
+import { ProgressService } from "../src/progress/ProgressService.js";
+import { OfflineQuestionGenerator } from "../src/quiz/OfflineQuestionGenerator.js";
+import type { QuestionGenerator } from "../src/quiz/QuestionGenerator.js";
+import { QuizRepository } from "../src/quiz/QuizRepository.js";
+import { QuizService, type QuizOptions } from "../src/quiz/QuizService.js";
+import { ReminderRepository } from "../src/reminders/ReminderRepository.js";
+import { ReminderService } from "../src/reminders/ReminderService.js";
 import { ScheduleRepository } from "../src/schedule/ScheduleRepository.js";
 import { ScheduleService } from "../src/schedule/ScheduleService.js";
 
@@ -34,7 +45,9 @@ export function fakeCanvas() {
 }
 
 /** A test server whose clock starts at NOW; `setClock` moves it. */
-export function setup(opts: { login?: boolean } = {}) {
+export function setup(
+  opts: { login?: boolean; slideReader?: SlideReader; generator?: QuestionGenerator; quiz?: Omit<QuizOptions, "now"> } = {},
+) {
   let clock = NOW;
   const now = () => clock;
   const db = openDb(":memory:");
@@ -47,8 +60,11 @@ export function setup(opts: { login?: boolean } = {}) {
     blockMinutes: PLANNER_DEFAULTS.blockMinutes,
     now,
   });
-  const planner = new PlannerService(new PlannerRepository(db), schedule, { now });
+  const progress = new ProgressService(new ProgressRepository(db));
+  const planner = new PlannerService(new PlannerRepository(db), schedule, { now, progress });
   schedule.onChange((id) => planner.replan(id));
+  const reminders = new ReminderService(new ReminderRepository(db), schedule, { now, timeZoneOf: (id) => planner.getSettings(id).timeZone });
+  schedule.onSaved((id) => reminders.rebuild(id));
   const secretKey = randomBytes(32);
   const accounts = new AccountService(new AccountRepository(db), secretKey);
   const canvasReader = new CanvasReaderService(
@@ -63,7 +79,16 @@ export function setup(opts: { login?: boolean } = {}) {
     },
     { secretKey, accounts, now, login: opts.login === false ? null : login },
   );
-  const app = createApp({ accounts, canvasReader, schedule, planner });
+  const materials = new MaterialService(new MaterialRepository(db), schedule, { now, slideReader: opts.slideReader });
+  const generator = opts.generator ?? new OfflineQuestionGenerator();
+  const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, progress, {
+    now,
+    random: () => 0,
+    timeZoneOf: (id) => planner.getSettings(id).timeZone,
+    log: () => {},
+    ...opts.quiz,
+  });
+  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes, progress, reminders });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
   async function newStudent() {
@@ -82,6 +107,12 @@ export function setup(opts: { login?: boolean } = {}) {
       put: (path: string, body: object) => request(app).put(path).set(auth()).send(body),
       patch: (path: string, body: object) => request(app).patch(path).set(auth()).send(body),
       del: (path: string) => request(app).delete(path).set(auth()),
+      /** A multipart request: text fields, and optionally a slide file in the field `slides`. */
+      upload: (method: "post" | "patch", path: string, fields: Record<string, string>, file?: { bytes: Buffer; name: string }) => {
+        let req = request(app)[method](path).set(auth());
+        for (const [k, v] of Object.entries(fields)) req = req.field(k, v);
+        return file ? req.attach("slides", file.bytes, file.name) : req;
+      },
     };
   }
 
@@ -89,7 +120,7 @@ export function setup(opts: { login?: boolean } = {}) {
     clock = d;
   };
 
-  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, newStudent, setClock };
+  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, progress, reminders, newStudent, setClock };
 }
 
 export type Student = Awaited<ReturnType<ReturnType<typeof setup>["newStudent"]>>;

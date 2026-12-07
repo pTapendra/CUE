@@ -116,6 +116,108 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (student_id, external_id)
   );
   `,
+  // Material Store: topics under a course, and the student's material under a topic.
+  `
+  CREATE TABLE topics (
+    id         TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    course_id  TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX topics_by_course ON topics (student_id, course_id, name COLLATE NOCASE);
+  CREATE TABLE materials (
+    id           TEXT PRIMARY KEY,
+    student_id   TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    topic_id     TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    exam_item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    note         TEXT,
+    slide_name   TEXT,
+    slide_text   TEXT,
+    slide_pages  INTEGER,
+    little_text  INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    CHECK (note IS NOT NULL OR slide_name IS NOT NULL)
+  );
+  CREATE INDEX materials_by_topic ON materials (student_id, topic_id);
+  `,
+  `
+  CREATE TABLE quizzes (
+    id           TEXT PRIMARY KEY,
+    student_id   TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    course_id    TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    exam_item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    generator    TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX quizzes_by_student ON quizzes (student_id, created_at);
+  CREATE TABLE quiz_questions (
+    id            TEXT PRIMARY KEY,
+    quiz_id       TEXT NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+    student_id    TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL,
+    type          TEXT NOT NULL CHECK (type IN ('multiple_choice')),
+    topic_id      TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    prompt        TEXT NOT NULL,
+    options       TEXT NOT NULL,
+    correct_index INTEGER NOT NULL,
+    explanation   TEXT NOT NULL,
+    quote         TEXT NOT NULL,
+    chosen_index  INTEGER,
+    answered_at   TEXT,
+    flagged_at    TEXT,
+    flag_reason   TEXT,
+    UNIQUE (quiz_id, position)
+  );
+  `,
+  `
+  CREATE TABLE topic_results (
+    question_id TEXT PRIMARY KEY,
+    student_id  TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    topic_id    TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    quiz_id     TEXT NOT NULL,
+    correct     INTEGER NOT NULL,
+    answered_at TEXT NOT NULL
+  );
+  CREATE INDEX topic_results_by_topic ON topic_results (student_id, topic_id, answered_at);
+  `,
+  `
+  ALTER TABLE materials ADD COLUMN source TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'canvas'));
+  ALTER TABLE materials ADD COLUMN canvas_file_id TEXT;
+  ALTER TABLE materials ADD COLUMN canvas_updated_at TEXT;
+  CREATE UNIQUE INDEX materials_canvas_file ON materials (topic_id, canvas_file_id) WHERE canvas_file_id IS NOT NULL;
+  `,
+  // Reminder Service (R4, N2): the student's quiet hours, and each block's start reminder and follow-up.
+  `
+  CREATE TABLE reminder_settings (
+    student_id  TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    quiet_start INTEGER NOT NULL DEFAULT 1320,
+    quiet_end   INTEGER NOT NULL DEFAULT 480
+  );
+  CREATE TABLE reminders (
+    id              TEXT PRIMARY KEY,
+    student_id      TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    block_id        TEXT REFERENCES study_blocks(id) ON DELETE SET NULL,
+    item_id         TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK (kind IN ('start', 'follow_up')),
+    due_at          TEXT NOT NULL,
+    notify_at       TEXT,
+    held            TEXT CHECK (held IN ('quiet', 'limit', 'off')),
+    block_starts_at TEXT NOT NULL,
+    block_ends_at   TEXT NOT NULL,
+    block_index     INTEGER NOT NULL,
+    block_total     INTEGER NOT NULL,
+    answered_at     TEXT,
+    dismissed_at    TEXT,
+    cancelled_at    TEXT,
+    created_at      TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX reminders_live ON reminders (block_id, kind) WHERE cancelled_at IS NULL;
+  CREATE INDEX reminders_by_student ON reminders (student_id, due_at);
+  `,
 ];
 
 /**

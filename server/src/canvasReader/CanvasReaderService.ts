@@ -1,6 +1,16 @@
 import { randomBytes } from "node:crypto";
 import type { AccountService, CurrentDevice } from "../accounts/AccountService.js";
-import { CanvasAuthError, type CanvasClient, type CanvasClientFactory, type CanvasEvent } from "../canvas/CanvasClient.js";
+import {
+  CanvasAuthError,
+  CanvasForbiddenError,
+  FileTooLargeError,
+  type CanvasClient,
+  type CanvasClientFactory,
+  type CanvasEvent,
+  type CanvasFile,
+} from "../canvas/CanvasClient.js";
+import { SLIDE_TYPES } from "../canvas/HttpCanvasClient.js";
+import { MAX_SLIDE_BYTES } from "../materials/slides.js";
 import { CanvasLoginRefusedError, type CanvasLogin } from "../canvas/CanvasLogin.js";
 import { decrypt, encrypt } from "../crypto.js";
 import type { CanvasSyncCounts, ScheduleService } from "../schedule/ScheduleService.js";
@@ -40,6 +50,71 @@ export class LoginUnavailableError extends Error {
   constructor() {
     super("Canvas login is not set up on this server");
     this.name = "LoginUnavailableError";
+  }
+}
+
+/** The file is locked for this student in Canvas, or Canvas won't let them download it. */
+export class CanvasFileLockedError extends Error {
+  constructor() {
+    super("This file is locked in Canvas");
+    this.name = "CanvasFileLockedError";
+  }
+}
+
+export class CanvasFileGoneError extends Error {
+  constructor() {
+    super("This file is no longer in Canvas");
+    this.name = "CanvasFileGoneError";
+  }
+}
+
+/** A file Cue can import: where the student finds it in Canvas is "Files" or a module's name. */
+export interface ImportableFile {
+  id: string;
+  name: string;
+  size: number;
+  updatedAt: string | null;
+  foundIn: string;
+}
+
+export interface DownloadedFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  updatedAt: string | null;
+  bytes: Uint8Array;
+}
+
+/** Module reads run this many at a time, for at most this many files. */
+const CONCURRENCY = 4;
+const MAX_MODULE_FILES = 200;
+const PPTX = SLIDE_TYPES[1];
+
+/** A PDF or PowerPoint file, by its type or, when Canvas gives a vague type, by its name. */
+function isSlideFile(f: CanvasFile): boolean {
+  if (SLIDE_TYPES.includes(f.contentType)) return true;
+  return /^(application\/octet-stream|binary\/octet-stream|)$/.test(f.contentType) && /\.(pdf|pptx)$/i.test(f.name);
+}
+
+/** What Cue can read: not locked, a slide file, and not over the size limit. */
+function importable(f: CanvasFile): boolean {
+  return !f.lockedForUser && isSlideFile(f) && f.size <= MAX_SLIDE_BYTES;
+}
+
+/** Runs `work` over `items`, at most `limit` at once, keeping their order. */
+async function inBatches<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += limit) out.push(...(await Promise.all(items.slice(i, i + limit).map(work))));
+  return out;
+}
+
+/** A read the student may not be allowed: refused means nothing to show, not a failure. */
+async function unlessForbidden<T>(read: Promise<T>, otherwise: T): Promise<T> {
+  try {
+    return await read;
+  } catch (e) {
+    if (e instanceof CanvasForbiddenError) return otherwise;
+    throw e;
   }
 }
 
@@ -399,6 +474,68 @@ export class CanvasReaderService {
       },
       () => this.repo.setSkipped(studentId, skip, unskip),
     );
+  }
+
+  /**
+   * The PDF and PowerPoint files of one of the student's Canvas courses that Cue can read, newest first:
+   * those in the course's Files list and those linked from its modules (which are all a student sees when
+   * the Files tab is hidden). A file in both shows its module.
+   */
+  async listCourseFiles(studentId: string, courseId: string): Promise<ImportableFile[]> {
+    const canvasId = this.schedule.canvasCourseId(studentId, courseId);
+    return this.withClient(studentId, async (client) => {
+      const [listed, modules] = await Promise.all([
+        unlessForbidden(client.listCourseFiles(canvasId), []),
+        unlessForbidden(client.listModules(canvasId), []),
+      ]);
+      const inModule = new Map<string, string>();
+      const withItems = await inBatches(modules, CONCURRENCY, async (m) => ({
+        name: m.name,
+        items: m.items ?? (await unlessForbidden(client.listModuleItems(canvasId, m.id), [])),
+      }));
+      for (const m of withItems) {
+        for (const item of m.items) {
+          if (item.type !== "File" || !item.contentId || inModule.has(item.contentId)) continue;
+          if (inModule.size >= MAX_MODULE_FILES) break;
+          inModule.set(item.contentId, m.name);
+        }
+      }
+      const byId = new Map(listed.map((f) => [f.id, f]));
+      const missing = [...inModule.keys()].filter((id) => !byId.has(id));
+      const fetched = await inBatches(missing, CONCURRENCY, (id) => unlessForbidden(client.getCourseFile(canvasId, id), null));
+      for (const f of fetched) if (f) byId.set(f.id, f);
+      return [...byId.values()]
+        .filter(importable)
+        .map((f) => ({ id: f.id, name: f.name, size: f.size, updatedAt: f.updatedAt, foundIn: inModule.get(f.id) ?? "Files" }))
+        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.name.localeCompare(b.name));
+    });
+  }
+
+  /**
+   * Downloads one file of one of the student's Canvas courses, read again from Canvas first so only the
+   * address Canvas gives now is used.
+   */
+  async downloadCourseFile(studentId: string, courseId: string, fileId: string): Promise<DownloadedFile> {
+    const canvasId = this.schedule.canvasCourseId(studentId, courseId);
+    return this.withClient(studentId, async (client) => {
+      let file: CanvasFile | null;
+      try {
+        file = await client.getCourseFile(canvasId, fileId);
+      } catch (e) {
+        throw e instanceof CanvasForbiddenError ? new CanvasFileLockedError() : e;
+      }
+      if (!file) throw new CanvasFileGoneError();
+      if (file.lockedForUser || !file.url) throw new CanvasFileLockedError();
+      if (file.size > MAX_SLIDE_BYTES) throw new FileTooLargeError();
+      let bytes: Uint8Array;
+      try {
+        bytes = await client.download(file.url, MAX_SLIDE_BYTES);
+      } catch (e) {
+        throw e instanceof CanvasForbiddenError ? new CanvasFileLockedError() : e;
+      }
+      const mimeType = SLIDE_TYPES.includes(file.contentType) ? file.contentType : /\.pptx$/i.test(file.name) ? PPTX : SLIDE_TYPES[0];
+      return { id: file.id, name: file.name, mimeType, updatedAt: file.updatedAt, bytes };
+    });
   }
 
   private checkUrl(raw: string): string {

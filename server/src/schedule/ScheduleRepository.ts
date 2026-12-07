@@ -95,6 +95,15 @@ export class ScheduleRepository {
       .get(studentId, courseId) as Course | undefined) ?? null;
   }
 
+  /** The Canvas ID of one of the student's Canvas courses; undefined when the course isn't theirs. */
+  canvasCourseId(studentId: string, courseId: string): string | null | undefined {
+    const row = this.db
+      .prepare("SELECT source, external_id FROM courses WHERE student_id = ? AND id = ?")
+      .get(studentId, courseId) as { source: string; external_id: string | null } | undefined;
+    if (!row) return undefined;
+    return row.source === "canvas" ? row.external_id : null;
+  }
+
   upsertCanvasCourse(studentId: string, externalId: string, name: string, code: string | null): string {
     const existing = this.db
       .prepare("SELECT id FROM courses WHERE student_id = ? AND source = 'canvas' AND external_id = ?")

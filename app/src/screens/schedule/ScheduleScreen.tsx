@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import { useApi } from '../../api/ApiContext';
 import type { Item } from '../../api/types';
 import { monthTitle, parseDay, rangeLabel } from '../../dates';
 import type { TabScreenProps } from '../../navigation/types';
-import { ADD_BUTTON_CLEARANCE, AddButton, Button, ErrorBanner, IconButton, ProfileButton, SegmentedControl, SyncButton } from '../../ui/kit';
+import { GONE_BLOCK } from '../../notifications/RemindersProvider';
+import { ADD_BUTTON_CLEARANCE, AddButton, Button, ErrorBanner, IconButton, ProfileButton, SegmentedControl, SyncButton, useToast } from '../../ui/kit';
 import { radius, space, type, useTokens } from '../../ui/tokens';
 import { type ScheduleView, useSchedule } from '../../viewmodels/useSchedule';
 import { useSync } from '../../viewmodels/useSync';
@@ -41,11 +43,40 @@ export function ScheduleScreen({ navigation, route }: TabScreenProps<'Schedule'>
   // Params sent while Schedule is open show their page too. They are cleared once shown, so the
   // same day can be sent again after the student has moved on.
   const { show } = vm;
+  const wantedBlock = route.params?.blockId;
+  const [blockToOpen, setBlockToOpen] = useState<string | null>(null);
   useEffect(() => {
-    if (!wantedView && !wantedDate) return;
+    if (!wantedView && !wantedDate && !wantedBlock) return;
     show(wantedView, parseDay(wantedDate) ?? new Date());
-    navigation.setParams({ view: undefined, date: undefined });
-  }, [wantedView, wantedDate, show, navigation]);
+    if (wantedBlock) setBlockToOpen(wantedBlock);
+    navigation.setParams({ view: undefined, date: undefined, blockId: undefined });
+  }, [wantedView, wantedDate, wantedBlock, show, navigation]);
+
+  // A tapped reminder's block opens over its day; if it is no longer in the plan, the student is told.
+  const api = useApi();
+  const toast = useToast();
+  const { showBlock } = vm;
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (blockToOpen === null) return;
+    const wanted = blockToOpen;
+    setBlockToOpen(null);
+    api
+      .getOverview()
+      .then(({ blocks }) => {
+        if (!mounted.current) return;
+        const block = blocks.find((b) => b.id === wanted);
+        if (block) showBlock(block);
+        else toast.show(GONE_BLOCK);
+      })
+      .catch(() => {});
+  }, [blockToOpen, api, showBlock, toast]);
 
   // Tapping the Schedule tab while on Schedule comes back to today's page. The tab press that
   // brings the student here from another tab keeps the page they left.

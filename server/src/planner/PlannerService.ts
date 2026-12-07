@@ -5,9 +5,20 @@ import type { PlannerRepository } from "./PlannerRepository.js";
 import { localDateOf } from "./time.js";
 import { blocksToRemove } from "./trim.js";
 import type { PlannerSettings, PlanningStrategy, Shortfall, StudyWindow } from "./types.js";
+import type { LastResult } from "../progress/ProgressRepository.js";
+import type { ProgressService } from "../progress/ProgressService.js";
+
+/** A topic an exam's study blocks say to review, with its last quiz result. */
+export interface ReviewTopic {
+  id: string;
+  name: string;
+  lastResult: LastResult;
+}
 
 export interface PlannerOptions {
   strategy?: PlanningStrategy;
+  /** Quiz results, for the topics an exam's blocks say to review; without it they list none. */
+  progress?: ProgressService;
   now?: () => Date;
   config?: PlannerConfig;
 }
@@ -19,6 +30,7 @@ export interface PlannerOptions {
 export class PlannerService {
   private readonly strategy: PlanningStrategy;
   private readonly now: () => Date;
+  private readonly progress: ProgressService | null;
   private readonly config: PlannerConfig;
 
   constructor(
@@ -29,6 +41,24 @@ export class PlannerService {
     this.config = opts.config ?? PLANNER_DEFAULTS;
     this.strategy = opts.strategy ?? new DefaultStrategy(this.config);
     this.now = opts.now ?? (() => new Date());
+    this.progress = opts.progress ?? null;
+  }
+
+  /**
+   * The topics each exam's study blocks say to review (R7, R3): the exam's topics that have a quiz result,
+   * weakest first, each with its last result. `examTopics` gives each exam's topics (those with material
+   * for it); an exam with no results gets an empty list.
+   */
+  reviewTopics(studentId: string, examTopics: Map<string, { id: string; name: string }[]>): Map<string, ReviewTopic[]> {
+    const out = new Map<string, ReviewTopic[]>();
+    for (const [examId, topics] of examTopics) {
+      const weak = this.progress ? this.progress.weakTopics(studentId, topics) : [];
+      out.set(
+        examId,
+        weak.filter((t) => t.lastResult !== null).map((t) => ({ id: t.id, name: t.name, lastResult: t.lastResult! })),
+      );
+    }
+    return out;
   }
 
   getSettings(studentId: string): { timeZone: string | null; dailyLimitMinutes: number; windows: StudyWindow[] } {

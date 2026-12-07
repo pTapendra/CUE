@@ -55,6 +55,13 @@ export function localDateOf(instant: Date, timeZone: string): string {
   return new Date(localFieldsAsUtc(instant.getTime(), timeZone)).toISOString().slice(0, 10);
 }
 
+/** Minutes after local midnight, by the wall clock, of an instant in a zone. */
+export function localMinutesOf(instant: Date, timeZone: string): number {
+  const DAY = 24 * 60 * 60 * 1000;
+  const local = localFieldsAsUtc(instant.getTime(), timeZone);
+  return Math.floor((((local % DAY) + DAY) % DAY) / 60000);
+}
+
 export function addDays(localDate: string, days: number): string {
   const [y, m, d] = localDate.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);

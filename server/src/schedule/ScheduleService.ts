@@ -9,6 +9,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** Something only a course from Canvas has, asked of a course the student added. */
+export class NotCanvasCourseError extends Error {
+  constructor() {
+    super("This course isn't from Canvas");
+    this.name = "NotCanvasCourseError";
+  }
+}
+
 /** A move the student asked for that breaks one of the move rules; the message says which. */
 export class BlockMoveError extends Error {
   constructor(message: string) {
@@ -132,6 +140,7 @@ function checkEnd(dueAt: string | null, endsAt: string | null): void {
  */
 export class ScheduleService {
   private readonly listeners: ((studentId: string) => void)[] = [];
+  private readonly savedListeners: ((studentId: string) => void)[] = [];
   /** The service's clock; the API reads it so the overview agrees with the planner. */
   readonly now: () => Date;
 
@@ -147,6 +156,14 @@ export class ScheduleService {
     this.listeners.push(listener);
   }
 
+  /**
+   * Calls `listener` after every saved change to a student's items or blocks, including accepting blocks and the
+   * Planner's own plans, which `onChange` leaves out so the Planner never re-plans its own writes.
+   */
+  onSaved(listener: (studentId: string) => void): void {
+    this.savedListeners.push(listener);
+  }
+
   /** Tells the listeners about a change saved elsewhere, such as items moved in from another account. */
   markChanged(studentId: string): void {
     this.emit(studentId);
@@ -158,6 +175,25 @@ export class ScheduleService {
 
   addCourse(studentId: string, name: string, code: string | null): Course {
     return this.repo.createManualCourse(studentId, name, code);
+  }
+
+  /** One of the student's courses, or null; for other subsystems that keep data under a course. */
+  findCourse(studentId: string, courseId: string): Course | null {
+    return this.repo.findCourse(studentId, courseId);
+  }
+
+  /** The Canvas ID of one of the student's courses from Canvas. */
+  canvasCourseId(studentId: string, courseId: string): string {
+    const id = this.repo.canvasCourseId(studentId, courseId);
+    if (id === undefined) throw new NotFoundError("Course");
+    if (id === null) throw new NotCanvasCourseError();
+    return id;
+  }
+
+  /** One of the student's items with its study time resolved, or null. */
+  findItem(studentId: string, itemId: string): Item | null {
+    const item = this.repo.findItem(studentId, itemId);
+    return item ? this.present(item) : null;
   }
 
   /** The schedule from `from` for a number of days, or up to an end instant. */
@@ -304,6 +340,7 @@ export class ScheduleService {
         plan.proposed.map(({ itemId, startsAt, endsAt }) => ({ itemId, startsAt, endsAt, state: "proposed" as const })),
       );
     });
+    this.tell(this.savedListeners, studentId);
   }
 
   /** Accepts one block. A suggestion whose start has passed is gone. */
@@ -311,17 +348,27 @@ export class ScheduleService {
     const block = this.findLiveBlock(studentId, id);
     if (block.state === "proposed" && this.hasStarted(block)) throw new NotFoundError("Block");
     this.repo.updateBlock(studentId, id, { state: "accepted" });
+    this.tell(this.savedListeners, studentId);
   }
 
   /** Accepts every suggestion that starts in [from, to) and has not started yet. Returns how many. */
   acceptBlocks(studentId: string, from: Date, to: Date): number {
     const inRange = (b: StudyBlock) =>
       !this.hasStarted(b) && Date.parse(b.startsAt) >= from.getTime() && Date.parse(b.startsAt) < to.getTime();
-    return this.repo.transaction(() => {
+    const accepted = this.repo.transaction(() => {
       const ids = this.repo.listBlocks(studentId, ["proposed"]).filter(inRange).map((b) => b.id);
       for (const id of ids) this.repo.updateBlock(studentId, id, { state: "accepted" });
       return ids.length;
     });
+    if (accepted > 0) this.tell(this.savedListeners, studentId);
+    return accepted;
+  }
+
+  /** Every accepted block, numbered among its item's blocks as the week view numbers them, with its item's status. */
+  acceptedBlocks(studentId: string): (BlockView & { itemStatus: ItemStatus })[] {
+    const blocks = this.blocksBetween(studentId, new Date(0), new Date(END_OF_TIME)).filter((b) => b.state === "accepted");
+    const status = new Map(blocks.map((b) => [b.itemId, this.repo.findItem(studentId, b.itemId)!.status]));
+    return blocks.map((b) => ({ ...b, itemStatus: status.get(b.itemId)! }));
   }
 
   /** "Not this time": the slot is remembered as rejected for the block's item. */
@@ -428,9 +475,15 @@ export class ScheduleService {
     return { ...item, studyMinutes };
   }
 
-  /** Tells each listener; the change is already saved, so a listener that fails is logged and skipped. */
+  /** Tells both kinds of listener about a saved change. */
   private emit(studentId: string): void {
-    for (const listener of this.listeners) {
+    this.tell(this.listeners, studentId);
+    this.tell(this.savedListeners, studentId);
+  }
+
+  /** Tells each listener; the change is already saved, so a listener that fails is logged and skipped. */
+  private tell(listeners: ((studentId: string) => void)[], studentId: string): void {
+    for (const listener of listeners) {
       try {
         listener(studentId);
       } catch (err) {

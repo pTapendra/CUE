@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Item } from '../../api/types';
+import type { Item, TopicSummary } from '../../api/types';
 import { dayKey, dayLabel } from '../../dates';
 import type { RootScreenProps } from '../../navigation/types';
 import { courseColorFor } from '../../ui/courseColors';
@@ -15,16 +15,21 @@ import {
   ProfileButton,
   SegmentedControl,
   Tag,
+  useToast,
 } from '../../ui/kit';
 import { space, type, useTokens } from '../../ui/tokens';
 import { courseDetail, type ExamPlan } from '../../viewmodels/courses';
+import { examChoices, examWeakTopics, lastQuizLabel, topicMeta, WEAK_SHOWN } from '../../viewmodels/topics';
+import { useCourseMaterial } from '../../viewmodels/useCourseMaterial';
+import { useTopics } from '../../viewmodels/useTopics';
 import { useItemActions } from '../../viewmodels/useItemActions';
 import { useOverview } from '../../viewmodels/useOverview';
 import { whenLabel } from '../../viewmodels/today';
 import { ItemSheet } from '../sheets/ItemSheet';
+import { MaterialSheet } from '../sheets/MaterialSheet';
 import { ProgressBar } from './ProgressBar';
 
-type Tab = 'exams' | 'work';
+type Tab = 'exams' | 'work' | 'topics';
 
 /** A course: its exams with their study plans, and its assignments and events. */
 export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
@@ -33,6 +38,11 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
   const actions = useItemActions(reload);
   const [tab, setTab] = useState<Tab>('exams');
   const [editing, setEditing] = useState<Item | null>(null);
+  /** The material sheet, when open: `examId` presets the exam when adding from an exam card. */
+  const [adding, setAdding] = useState<{ examId: string | null } | null>(null);
+  const topics = useTopics(route.params.courseId);
+  const material = useCourseMaterial(route.params.courseId);
+  const toast = useToast();
   const now = new Date();
 
   const course = courses.find((c) => c.id === route.params.courseId);
@@ -87,6 +97,7 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
               options={[
                 { value: 'exams', label: 'Exams' },
                 { value: 'work', label: 'Work' },
+                { value: 'topics', label: 'Topics' },
               ]}
               value={tab}
               onChange={setTab}
@@ -103,6 +114,17 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                     mark={color.mark}
                     onEdit={() => setEditing(plan.exam)}
                     onSchedule={() => viewInSchedule(plan)}
+                    weakTopics={examWeakTopics(topics.topics ?? [], material.materials, plan.exam.id)}
+                    onAddMaterial={() => setAdding({ examId: plan.exam.id })}
+                    onQuiz={
+                      material.materials.some((m) => m.examId === plan.exam.id)
+                        ? () =>
+                            navigation.navigate('QuizSetup', {
+                              scope: { kind: 'exam', courseId: route.params.courseId, examId: plan.exam.id },
+                              title: `Quiz on ${plan.exam.title}`,
+                            })
+                        : null
+                    }
                   />
                 ))}
                 {/* Past or done, dimmed with colour (never opacity); a done exam without a date is last. */}
@@ -128,6 +150,34 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
                     </Card>
                   </View>
                 ))}
+              </>
+            ) : tab === 'topics' ? (
+              <>
+                {topics.error ? <ErrorBanner message={topics.error} onRetry={topics.reload} /> : null}
+                {topics.topics === null ? (
+                  topics.error ? null : <ActivityIndicator style={styles.spinner} color={colors.accent} />
+                ) : topics.topics.length === 0 ? (
+                  <Text style={[type.body, { color: colors.text2 }]}>No topics yet.</Text>
+                ) : (
+                  topics.topics.map((t) => (
+                    <ListRow
+                      key={t.id}
+                      title={t.name}
+                      meta={topicMeta(t)}
+                      onPress={() => navigation.navigate('Topic', { topicId: t.id, courseId: route.params.courseId })}
+                    />
+                  ))
+                )}
+                <Button title="Add material" variant="secondary" onPress={() => setAdding({ examId: null })} />
+                {course && (topics.topics ?? []).some((t) => t.materialCount > 0) ? (
+                  <Button
+                    title="Quiz me on this course"
+                    variant="secondary"
+                    onPress={() =>
+                      navigation.navigate('QuizSetup', { scope: { kind: 'course', courseId: course.id }, title: `Quiz on ${course.name}` })
+                    }
+                  />
+                ) : null}
               </>
             ) : detail.work.length === 0 ? (
               <Text style={[type.body, { color: colors.text2 }]}>No assignments or events in this course.</Text>
@@ -157,6 +207,27 @@ export function CourseScreen({ navigation, route }: RootScreenProps<'Course'>) {
         )}
       </ScrollView>
 
+      {adding && course && overview ? (
+        <MaterialSheet
+          course={course}
+          topics={topics.topics ?? []}
+          exams={examChoices([...overview.items, ...overview.undated], course.id, now)}
+          material={null}
+          examId={adding.examId}
+          onSaved={(warning) => {
+            if (warning) toast.show(warning);
+            topics.reload();
+            material.reload();
+            reload();
+          }}
+          onClose={() => setAdding(null)}
+          onOpenSettings={() => {
+            setAdding(null);
+            navigation.navigate('Settings');
+          }}
+        />
+      ) : null}
+
       {editing !== null ? (
         <ItemSheet
           key={editing.id}
@@ -182,16 +253,26 @@ function dateButtonLabel(exam: Item): string {
 function ExamCard({
   plan,
   mark,
+  weakTopics,
   onEdit,
   onSchedule,
+  onAddMaterial,
+  onQuiz,
 }: {
   plan: ExamPlan;
   mark: string;
+  /** The exam's topics, weakest first: those with material for it. */
+  weakTopics: TopicSummary[];
   onEdit: () => void;
   onSchedule: () => void;
+  onAddMaterial: () => void;
+  /** Shown only when the exam has material. */
+  onQuiz: (() => void) | null;
 }) {
   const { colors } = useTokens();
   const { exam } = plan;
+  const [allTopics, setAllTopics] = useState(false);
+  const shownTopics = allTopics ? weakTopics : weakTopics.slice(0, WEAK_SHOWN);
   return (
     <Card>
       <View style={styles.card}>
@@ -220,6 +301,24 @@ function ExamCard({
           <Text style={[type.body, { color: colors.text2 }]}>No study blocks yet</Text>
         )}
         {exam.dueAt || plan.firstBlockStart ? <Button title="View in Schedule" variant="secondary" onPress={onSchedule} /> : null}
+        {weakTopics.length > 0 ? (
+          <View style={styles.weak}>
+            <Text style={[type.meta, { color: colors.text2 }]}>Weak topics</Text>
+            {shownTopics.map((t) => (
+              <View key={t.id} style={styles.weakRow}>
+                <Text style={[type.body, styles.flex, { color: colors.text }]} numberOfLines={1}>
+                  {t.name}
+                </Text>
+                <Text style={[type.meta, { color: colors.text2 }]}>{lastQuizLabel(t.lastResult)}</Text>
+              </View>
+            ))}
+            {!allTopics && weakTopics.length > WEAK_SHOWN ? (
+              <Button title={`Show all ${weakTopics.length}`} variant="plain" onPress={() => setAllTopics(true)} />
+            ) : null}
+          </View>
+        ) : null}
+        {onQuiz ? <Button title="Quiz me" variant="secondary" onPress={onQuiz} /> : null}
+        {onQuiz ? <Button title="Add material for this exam" variant="plain" onPress={onAddMaterial} /> : null}
       </View>
     </Card>
   );
@@ -239,4 +338,6 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
   dateButton: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   workRow: { flexDirection: 'row', alignItems: 'center' },
+  weak: { gap: space.xs },
+  weakRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
 });
