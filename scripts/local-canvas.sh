@@ -404,6 +404,14 @@ gzip_proxied any;
 gzip_vary on;
 gzip_types text/css application/javascript text/javascript application/json image/svg+xml;
 EOF
+  cat >"$1/cue-domain.yml" <<EOF
+# Written by Cue's scripts/local-canvas.sh: Canvas's own domain is the ngrok
+# address, because Canvas sends a file download to its own domain unless the
+# request came in on it, and canvas.docker can't be reached through ngrok.
+# Mounted over config/domain.yml by docker-compose.cue-ngrok.yml.
+development:
+  domain: "$2"
+EOF
   cat >"$1/$NGROK_COMPOSE_FILE" <<EOF
 # Written by Cue's scripts/local-canvas.sh so a phone can reach this Canvas
 # through ngrok. Rewritten on every start with ngrok. To undo, delete this
@@ -416,6 +424,7 @@ services:
       - "127.0.0.1:$CANVAS_PORT:80"
     volumes:
       - ./cue-gzip.conf:/usr/src/nginx/conf.d/cue-gzip.conf:ro
+      - ./cue-domain.yml:/usr/src/app/config/domain.yml:ro
 EOF
 }
 
@@ -589,8 +598,10 @@ expose_with_ngrok() {
 # key's secret, CUE_SECRET_KEY) are never printed.
 
 # The scopes Cue's login asks for: read courses, assignments, calendar events,
-# and a course's files and modules (for Import from Canvas).
-CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events url:GET|/api/v1/courses/:course_id/files url:GET|/api/v1/courses/:course_id/files/:id url:GET|/api/v1/courses/:course_id/modules url:GET|/api/v1/courses/:course_id/modules/:module_id/items"
+# and a course's files and modules, and download a file (for Import from
+# Canvas: this Canvas leaves the verifier out of file addresses, so Cue
+# downloads with its token).
+CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events url:GET|/api/v1/courses/:course_id/files url:GET|/api/v1/courses/:course_id/files/:id url:GET|/api/v1/courses/:course_id/modules url:GET|/api/v1/courses/:course_id/modules/:module_id/items url:GET|/files/:file_id/download"
 
 # Run by rails runner in Canvas's web container. Reuses the key named Cue on the
 # root account (deleted keys don't count; a deactivated one is made active
