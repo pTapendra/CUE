@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readSlides, readWithinLimits, SLIDE_LIMITS, slideKind, tidy, UnreadableFileError, type SlideReader } from "../src/materials/slides.js";
 import { makePdf } from "./pdfFixture.js";
+import { makePptx } from "./pptxFixture.js";
+import { zipSync } from "fflate";
 
 const unreadable = (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(UnreadableFileError);
 
@@ -32,9 +34,48 @@ describe("reading slide text", () => {
     await unreadable(readSlides(makePdf(["Secret"], { encrypt: true }), SLIDE_LIMITS));
   });
 
-  it("refuses PowerPoint files for now and old .ppt files", async () => {
+  it("reads a PowerPoint file's text slide by slide, in the presentation's order, skipping speaker notes", async () => {
+    const pptx = makePptx(
+      [
+        [["Observer ", "pattern"], ["The subject  notifies\nits listeners"]],
+        [],
+        [["Strategy & Adapter <one interface>"]],
+      ],
+      { notes: "Speaker notes are not read" },
+    );
+    expect(await readSlides(pptx, SLIDE_LIMITS)).toEqual({
+      text: "Observer pattern\nThe subject notifies\nits listeners\n\nStrategy & Adapter <one interface>",
+      pages: 3,
+      cut: false,
+    });
+  });
+
+  it("gives no text for a PowerPoint file of pictures only", async () => {
+    expect(await readSlides(makePptx([[], []]), SLIDE_LIMITS)).toEqual({ text: "", pages: 2, cut: false });
+  });
+
+  it("refuses a damaged zip, a zip that isn't a presentation, and old .ppt files", async () => {
     await unreadable(readSlides(Buffer.from("PK\u0003\u0004rest of a zip"), SLIDE_LIMITS));
+    const whole = makePptx([[["Some text"]]]);
+    await unreadable(readSlides(whole.subarray(0, whole.length / 2), SLIDE_LIMITS));
+    await unreadable(readSlides(makePptx([[["Some text"]]], { withoutPresentation: true }), SLIDE_LIMITS));
+    await unreadable(readSlides(Buffer.from(zipSync({ "notes.txt": new TextEncoder().encode("hello") })), SLIDE_LIMITS));
     await unreadable(readSlides(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), SLIDE_LIMITS));
+  });
+
+  it("refuses a PowerPoint file with more slides than the limit, and cuts long text like a PDF", async () => {
+    const many = makePptx(Array.from({ length: 4 }, (_, i) => [[`Slide ${i}`]]));
+    await unreadable(readSlides(many, { ...SLIDE_LIMITS, maxPages: 3 }));
+    const long = await readSlides(makePptx([[["word ".repeat(100)]], [["more text here"]]]), { ...SLIDE_LIMITS, maxChars: 50 });
+    expect(long.cut).toBe(true);
+    expect(long.text.length).toBeLessThanOrEqual(50);
+  });
+
+  it("refuses a PowerPoint file that unpacks to far more than its size (a zip bomb)", async () => {
+    const huge = new Uint8Array(70 * 1024 * 1024).fill(32);
+    const bomb = Buffer.from(zipSync({ "ppt/presentation.xml": new TextEncoder().encode("<p:presentation/>"), "ppt/slides/slide1.xml": huge }, { level: 9 }));
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    await unreadable(readSlides(bomb, SLIDE_LIMITS));
   });
 
   it("refuses a file with more pages than the limit before reading any text", async () => {

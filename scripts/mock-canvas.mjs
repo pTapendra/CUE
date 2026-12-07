@@ -114,7 +114,7 @@ const data = buildData(readSeed(SEED_FILE), new Date());
 
 // --- course files ------------------------------------------------------------
 // Software Engineering: one file in Files and a module, one only in a module,
-// one locked. Database Systems hides its Files tab; its slides are in a module.
+// one locked, and a PowerPoint file in Files. Database Systems hides its Files tab; its slides are in a module.
 // Applied Statistics has no files.
 
 /** A small valid PDF, one page per string, so Cue reads real text. */
@@ -141,6 +141,77 @@ function makePdf(pages) {
   return Buffer.from(out, "latin1");
 }
 
+/** CRC-32, for the zip below. */
+function crc32(bytes) {
+  let c = -1;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ -1) >>> 0;
+}
+
+/** A zip of uncompressed files ({ name: string }), enough for a PowerPoint file. */
+function makeZip(files) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nameBytes = Buffer.from(name, "utf8");
+    const data = Buffer.from(text, "utf8");
+    const crc = crc32(data);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(nameBytes.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    entry.writeUInt32LE(crc, 16);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(data.length, 24);
+    entry.writeUInt16LE(nameBytes.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    local.push(header, nameBytes, data);
+    central.push(entry, nameBytes);
+    offset += header.length + nameBytes.length + data.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, dir, end]);
+}
+
+/** A small valid PowerPoint file, one slide per list of paragraphs. */
+function makePptx(slides) {
+  const ns = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const files = {
+    "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+  };
+  const rels = [];
+  const ids = [];
+  slides.forEach((paragraphs, i) => {
+    const body = paragraphs.map((p) => `<a:p><a:r><a:t>${esc(p)}</a:t></a:r></a:p>`).join("");
+    files[`ppt/slides/slide${i + 1}.xml`] = `<?xml version="1.0"?><p:sld ${ns}><p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
+    rels.push(`<Relationship Id="rId${i + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`);
+    ids.push(`<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`);
+  });
+  files["ppt/presentation.xml"] = `<?xml version="1.0"?><p:presentation ${ns}><p:sldIdLst>${ids.join("")}</p:sldIdLst></p:presentation>`;
+  files["ppt/_rels/presentation.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`;
+  return makeZip(files);
+}
+
+const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
 const SLIDES = {
   "Week 1 - Introduction.pdf": [
     "Software engineering is the disciplined way of building software that works, can be changed and is delivered on time. A process gives the team a shared order of work: requirements, design, construction, testing and maintenance.",
@@ -152,6 +223,11 @@ const SLIDES = {
     "The Adapter pattern converts the interface of a class into the interface its clients expect, so classes that could not work together can. It is often used to wrap a library or an outside service.",
   ],
   "Final review.pdf": ["The final exam covers every week."],
+  "Week 5 - Testing.pptx": [
+    ["Testing", "A unit test checks one small part of a program on its own, with its inputs fixed and its result compared to what is expected."],
+    ["Test doubles", "A mock or a fake stands in for an outside service, such as Canvas, so tests run quickly and the same way every time."],
+    ["Integration tests", "An integration test runs several parts together, such as the server and its database, to check they work as a whole."],
+  ],
   "Normalization.pdf": [
     "Normalization organises a relational database to reduce repeated data. First normal form requires each column to hold a single value and each row to be unique.",
     "Second normal form removes partial dependencies on a composite key. Third normal form removes transitive dependencies, so every non-key column depends only on the key.",
@@ -167,17 +243,18 @@ function buildFiles(start) {
     course,
     display_name: name,
     filename: name.replace(/\s+/g, "_"),
-    "content-type": "application/pdf",
+    "content-type": name.endsWith(".pptx") ? PPTX_TYPE : "application/pdf",
     updated_at: daysAgo(start, fields.daysAgo),
     locked_for_user: fields.locked === true,
     inFiles: fields.inFiles !== false,
-    bytes: makePdf(SLIDES[name]),
+    bytes: name.endsWith(".pptx") ? makePptx(SLIDES[name]) : makePdf(SLIDES[name]),
     verifier: rand(),
   });
   const files = [
     file(101, 1, "Week 1 - Introduction.pdf", { daysAgo: 30 }),
     file(101, 2, "Week 3 - Design patterns.pdf", { daysAgo: 14, inFiles: false }),
     file(101, 3, "Final review.pdf", { daysAgo: 2, locked: true }),
+    file(101, 4, "Week 5 - Testing.pptx", { daysAgo: 7 }),
     file(102, 1, "Normalization.pdf", { daysAgo: 10, inFiles: false }),
   ];
   // Week 3 comes without its items, as Canvas does for big modules: Cue reads them separately.

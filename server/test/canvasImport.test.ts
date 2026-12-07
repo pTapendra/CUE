@@ -4,8 +4,10 @@ import type { FakeCanvasFile } from "../src/canvas/FakeCanvasClient.js";
 import { FakeGenerator } from "./fakeGenerator.js";
 import { CANVAS, setup } from "./helpers.js";
 import { makePdf } from "./pdfFixture.js";
+import { makePptx } from "./pptxFixture.js";
 
 const PDF_TYPE = "application/pdf";
+const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const MB = 1024 * 1024;
 
 function canvasFile(courseId: string, id: string, name: string, fields: Partial<CanvasFile> & { inFiles?: boolean; text?: string } = {}): FakeCanvasFile {
@@ -38,6 +40,10 @@ async function connected(opts: Parameters<typeof setup>[0] = {}) {
     canvasFile("101", "90005", "Syllabus.docx", { contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
     { ...canvasFile("101", "90006", "Not really.pdf"), bytes: new TextEncoder().encode("<html>login page</html>") },
     canvasFile("102", "90007", "SQL basics.pdf", { inFiles: false }),
+    {
+      ...canvasFile("101", "90008", "Week 5 - Testing.pptx", { contentType: PPTX_TYPE, updatedAt: "2026-08-01T00:00:00Z" }),
+      bytes: makePptx([[["Slide 8: a unit test checks one small part of the program on its own."]], [["Mocks stand in for outside services."]]]),
+    },
   ];
   t.canvas.data.modules = [
     { courseId: "101", id: "1", name: "Week 1", items: [{ type: "File", contentId: "90001" }, { type: "Page", contentId: "5" }] },
@@ -72,6 +78,7 @@ describe("Import from Canvas: listing a course's files", () => {
       { id: "90002", name: "Week 3 - Design patterns.pdf", size: 2000, updatedAt: "2026-10-15T00:00:00Z", foundIn: "Week 3", alreadyAdded: false },
       { id: "90006", name: "Not really.pdf", size: 2000, updatedAt: "2026-10-01T00:00:00Z", foundIn: "Files", alreadyAdded: false },
       { id: "90001", name: "Week 1 - Introduction.pdf", size: 2000, updatedAt: "2026-09-01T00:00:00Z", foundIn: "Week 1", alreadyAdded: false },
+      { id: "90008", name: "Week 5 - Testing.pptx", size: 2000, updatedAt: "2026-08-01T00:00:00Z", foundIn: "Files", alreadyAdded: false },
     ]);
   });
 
@@ -163,6 +170,16 @@ describe("Import from Canvas: adding files", () => {
     expect(errors).toEqual([null, "canvas_file_locked", "file_too_large", "unreadable_file", "canvas_file_gone"]);
     expect(body.results[1].error.message).toBe("This file is locked in Canvas, so Cue can't read it.");
     expect(body.results[4].error.message).toBe("This file is no longer in Canvas.");
+  });
+
+  it("imports a PowerPoint file's text like an uploaded one", async () => {
+    const { s, se, db } = await connected();
+    const { body } = await s.post("/api/materials/import", { courseId: se, topicName: "Testing", canvasFileIds: ["90008"] }).expect(200);
+    expect(body.results[0].error).toBeNull();
+    expect(body.results[0].material).toMatchObject({ slideName: "Week 5 - Testing.pptx", slidePages: 2, source: "canvas" });
+    expect(db.prepare("SELECT slide_text FROM materials").get()).toEqual({
+      slide_text: "Slide 8: a unit test checks one small part of the program on its own.\n\nMocks stand in for outside services.",
+    });
   });
 
   it("refuses bytes that aren't really a PDF or PowerPoint file", async () => {

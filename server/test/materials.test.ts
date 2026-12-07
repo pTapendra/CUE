@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NOW, setup, type Student } from "./helpers.js";
 import { makePdf } from "./pdfFixture.js";
+import { makePptx } from "./pptxFixture.js";
 
 const LITTLE_TEXT =
   "Cue found little text in these slides. Scanned slides and text inside pictures can't be read. Add a note in your own words so quizzes have something to use.";
@@ -195,6 +196,26 @@ describe("topics and notes", () => {
       const detail = (await s.get(`/api/materials/${res.body.material.id}`).expect(200)).body;
       expect(detail.slideText).toContain("The Observer pattern lets a subject notify every listener");
       expect(detail.slideText).toContain("\n\nThe Strategy pattern");
+    });
+
+    it("saves the text of a PowerPoint file, slide by slide, and warns when it has little text", async () => {
+      const { newStudent } = setup();
+      const s = await newStudent();
+      const c = await course(s);
+      const deck = makePptx([
+        [["The Observer pattern lets a subject notify every listener when its state changes, without knowing their classes."], ["Each listener registers itself with the subject."]],
+        [["The Strategy pattern puts each algorithm behind one interface, so the caller can swap it at run time."], ["Sorting and routing are common examples."]],
+      ]);
+      const res = await s.upload("post", "/api/materials", { courseId: c, topicName: "Patterns" }, { bytes: deck, name: "Week 3.pptx" }).expect(201);
+      expect(res.body.warning).toBeNull();
+      expect(res.body.material).toMatchObject({ slideName: "Week 3.pptx", slidePages: 2, littleText: false });
+      const detail = (await s.get(`/api/materials/${res.body.material.id}`).expect(200)).body;
+      expect(detail.slideText).toMatch(/^The Observer pattern[^]*\n\nThe Strategy pattern/);
+
+      const pictures = makePptx([[], [["Fig. 1"]], []]);
+      const scans = await s.upload("post", "/api/materials", { courseId: c, topicName: "Scans" }, { bytes: pictures, name: "photos.pptx" }).expect(201);
+      expect(scans.body.warning).toBe(LITTLE_TEXT);
+      expect(scans.body.material).toMatchObject({ littleText: true, slidePages: 3 });
     });
 
     it("keeps only the file's own name", async () => {
