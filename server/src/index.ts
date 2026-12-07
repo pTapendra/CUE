@@ -12,6 +12,9 @@ import { openDb } from "./db.js";
 import { PLANNER_DEFAULTS } from "./planner/config.js";
 import { PlannerRepository } from "./planner/PlannerRepository.js";
 import { PlannerService } from "./planner/PlannerService.js";
+import { OfflineQuestionGenerator } from "./quiz/OfflineQuestionGenerator.js";
+import { QuizRepository } from "./quiz/QuizRepository.js";
+import { QuizService } from "./quiz/QuizService.js";
 import { ScheduleRepository } from "./schedule/ScheduleRepository.js";
 import { ScheduleService } from "./schedule/ScheduleService.js";
 
@@ -46,7 +49,13 @@ const canvasReader = new CanvasReaderService(
 
 const materials = new MaterialService(new MaterialRepository(db), schedule);
 
-const app = createApp({ accounts, canvasReader, schedule, planner, materials });
+const quizzes = new QuizService(new QuizRepository(db), materials, schedule, new OfflineQuestionGenerator(), {
+  timeZoneOf: (id) => planner.getSettings(id).timeZone,
+  maxChars: config.questions.maxChars,
+  maxPerDay: config.questions.maxPerDay,
+});
+
+const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes }, { maxQuestionsPerQuiz: config.questions.maxPerQuiz });
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);

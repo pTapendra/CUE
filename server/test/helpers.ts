@@ -14,6 +14,10 @@ import type { SlideReader } from "../src/materials/slides.js";
 import { PLANNER_DEFAULTS } from "../src/planner/config.js";
 import { PlannerRepository } from "../src/planner/PlannerRepository.js";
 import { PlannerService } from "../src/planner/PlannerService.js";
+import { OfflineQuestionGenerator } from "../src/quiz/OfflineQuestionGenerator.js";
+import type { QuestionGenerator } from "../src/quiz/QuestionGenerator.js";
+import { QuizRepository } from "../src/quiz/QuizRepository.js";
+import { QuizService, type QuizOptions } from "../src/quiz/QuizService.js";
 import { ScheduleRepository } from "../src/schedule/ScheduleRepository.js";
 import { ScheduleService } from "../src/schedule/ScheduleService.js";
 
@@ -37,7 +41,9 @@ export function fakeCanvas() {
 }
 
 /** A test server whose clock starts at NOW; `setClock` moves it. */
-export function setup(opts: { login?: boolean; slideReader?: SlideReader } = {}) {
+export function setup(
+  opts: { login?: boolean; slideReader?: SlideReader; generator?: QuestionGenerator; quiz?: Omit<QuizOptions, "now"> } = {},
+) {
   let clock = NOW;
   const now = () => clock;
   const db = openDb(":memory:");
@@ -67,7 +73,15 @@ export function setup(opts: { login?: boolean; slideReader?: SlideReader } = {})
     { secretKey, accounts, now, login: opts.login === false ? null : login },
   );
   const materials = new MaterialService(new MaterialRepository(db), schedule, { now, slideReader: opts.slideReader });
-  const app = createApp({ accounts, canvasReader, schedule, planner, materials });
+  const generator = opts.generator ?? new OfflineQuestionGenerator();
+  const quizzes = new QuizService(new QuizRepository(db), materials, schedule, generator, {
+    now,
+    random: () => 0,
+    timeZoneOf: (id) => planner.getSettings(id).timeZone,
+    log: () => {},
+    ...opts.quiz,
+  });
+  const app = createApp({ accounts, canvasReader, schedule, planner, materials, quizzes });
 
   /** A phone with a fresh anonymous account; `useToken` switches it to the token a reply handed it. */
   async function newStudent() {
@@ -99,7 +113,7 @@ export function setup(opts: { login?: boolean; slideReader?: SlideReader } = {})
     clock = d;
   };
 
-  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, newStudent, setClock };
+  return { app, db, secretKey, accounts, canvas, login, deadTokens, tokensSeen, schedule, generator, newStudent, setClock };
 }
 
 export type Student = Awaited<ReturnType<ReturnType<typeof setup>["newStudent"]>>;

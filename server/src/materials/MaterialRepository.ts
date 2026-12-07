@@ -119,6 +119,29 @@ export class MaterialRepository {
       .all(studentId, courseId) as MaterialRow[]).map(toMaterial);
   }
 
+  /** These materials of the student, each with its topic's course; IDs that aren't the student's are left out. */
+  findMaterials(studentId: string, ids: string[]): (StoredMaterial & { courseId: string })[] {
+    if (ids.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, m.topic_id, m.exam_item_id, m.note, m.slide_name, m.slide_text, m.slide_pages, m.little_text,
+                m.created_at, m.updated_at, t.course_id
+         FROM materials m JOIN topics t ON t.id = m.topic_id
+         WHERE m.student_id = ? AND m.id IN (${ids.map(() => "?").join(", ")})`,
+      )
+      .all(studentId, ...ids) as (MaterialRow & { course_id: string })[];
+    return rows.map((r) => ({ ...toMaterial(r), courseId: r.course_id }));
+  }
+
+  /** The names of these topics of the student, by ID. */
+  topicNames(studentId: string, ids: string[]): Map<string, string> {
+    if (ids.length === 0) return new Map();
+    const rows = this.db
+      .prepare(`SELECT id, name FROM topics WHERE student_id = ? AND id IN (${ids.map(() => "?").join(", ")})`)
+      .all(studentId, ...ids) as { id: string; name: string }[];
+    return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
   findMaterial(studentId: string, id: string): StoredMaterial | null {
     const row = this.db.prepare(`${MATERIAL_SELECT} WHERE student_id = ? AND id = ?`).get(studentId, id) as MaterialRow | undefined;
     return row ? toMaterial(row) : null;

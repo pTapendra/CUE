@@ -15,6 +15,14 @@ import {
 import { InvalidMaterialError, TopicExistsError, type MaterialService } from "../materials/MaterialService.js";
 import { MAX_SLIDE_BYTES, UnreadableFileError } from "../materials/slides.js";
 import { isValidTimeZone } from "../planner/time.js";
+import {
+  AlreadyAnsweredError,
+  InvalidQuizError,
+  QUIZ_DEFAULTS,
+  QuestionsUnavailableError,
+  QuizLimitError,
+  type QuizService,
+} from "../quiz/QuizService.js";
 import type { PlannerService } from "../planner/PlannerService.js";
 import { BlockMoveError, InvalidItemError, NotFoundError, type ScheduleService } from "../schedule/ScheduleService.js";
 
@@ -24,6 +32,12 @@ export interface Services {
   schedule: ScheduleService;
   planner: PlannerService;
   materials: MaterialService;
+  quizzes: QuizService;
+}
+
+export interface AppOptions {
+  /** The most questions one quiz may ask for. */
+  maxQuestionsPerQuiz?: number;
 }
 
 const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "must be an ISO date");
@@ -114,6 +128,20 @@ const schemas = {
   }),
 };
 
+const quizRequest = (maxPerQuiz: number) =>
+  z.object({
+    courseId: z.string().uuid(),
+    examId: z.string().uuid().nullable().optional(),
+    materialIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(200)
+      .refine((ids) => new Set(ids).size === ids.length, "must not repeat"),
+    count: z.number().int().min(QUIZ_DEFAULTS.minPerQuiz).max(maxPerQuiz),
+  });
+const answer = z.object({ choice: z.number().int().min(0).max(3) });
+const flag = z.object({ reason: z.enum(["wrong_answer", "not_in_material", "unclear", "other"]).nullable().optional() });
+
 type Authed = Request & CurrentDevice;
 
 /** A slide file in a multipart request, held in memory and never written to disk: only its text is kept. */
@@ -129,7 +157,8 @@ function formFields(body: unknown): Record<string, unknown> {
   return fields;
 }
 
-export function createApp(s: Services) {
+export function createApp(s: Services, opts: AppOptions = {}) {
+  const newQuiz = quizRequest(opts.maxQuestionsPerQuiz ?? QUIZ_DEFAULTS.maxPerQuiz);
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "200kb" }));
@@ -335,6 +364,27 @@ export function createApp(s: Services) {
     res.status(204).end();
   });
 
+  // --- Question Generator and Quiz Runner (R6) ---
+  api.post("/quizzes", async (req, res) => {
+    const body = newQuiz.parse(req.body);
+    res.status(201).json(await s.quizzes.createQuiz(sid(req), { ...body, examId: body.examId ?? null }));
+  });
+
+  api.post("/quizzes/:id/questions/:qid/answer", (req, res) => {
+    const { choice } = answer.parse(req.body);
+    res.json(s.quizzes.answer(sid(req), String(req.params.id), String(req.params.qid), choice));
+  });
+
+  api.post("/quizzes/:id/questions/:qid/flag", (req, res) => {
+    const { reason } = flag.parse(req.body ?? {});
+    s.quizzes.flag(sid(req), String(req.params.id), String(req.params.qid), reason ?? null);
+    res.status(204).end();
+  });
+
+  api.get("/quizzes/:id/result", (req, res) => {
+    res.json(s.quizzes.result(sid(req), String(req.params.id)));
+  });
+
   app.use("/api", api);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -358,6 +408,10 @@ function describe(err: unknown): [number, string, string] {
   if (err instanceof NotFoundError) return [404, "not_found", err.message];
   if (err instanceof InvalidMaterialError) return [400, "invalid_request", err.message];
   if (err instanceof TopicExistsError) return [409, "topic_exists", err.message];
+  if (err instanceof InvalidQuizError) return [400, "invalid_request", err.message];
+  if (err instanceof QuizLimitError) return [429, "quiz_limit", err.message];
+  if (err instanceof QuestionsUnavailableError) return [502, "questions_unavailable", err.message];
+  if (err instanceof AlreadyAnsweredError) return [409, "already_answered", err.message];
   if (err instanceof BlockMoveError) return [409, "block_move_invalid", err.message];
   if (err instanceof InvalidCanvasUrlError) return [400, "invalid_canvas_url", err.message];
   if (err instanceof AccountNotLinkedError) return [409, "account_not_linked", err.message];

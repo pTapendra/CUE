@@ -143,6 +143,35 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX materials_by_topic ON materials (student_id, topic_id);
   `,
+  `
+  CREATE TABLE quizzes (
+    id           TEXT PRIMARY KEY,
+    student_id   TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    course_id    TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    exam_item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    generator    TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX quizzes_by_student ON quizzes (student_id, created_at);
+  CREATE TABLE quiz_questions (
+    id            TEXT PRIMARY KEY,
+    quiz_id       TEXT NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+    student_id    TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL,
+    type          TEXT NOT NULL CHECK (type IN ('multiple_choice')),
+    topic_id      TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    prompt        TEXT NOT NULL,
+    options       TEXT NOT NULL,
+    correct_index INTEGER NOT NULL,
+    explanation   TEXT NOT NULL,
+    quote         TEXT NOT NULL,
+    chosen_index  INTEGER,
+    answered_at   TEXT,
+    flagged_at    TEXT,
+    flag_reason   TEXT,
+    UNIQUE (quiz_id, position)
+  );
+  `,
 ];
 
 /**

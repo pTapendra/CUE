@@ -8,6 +8,17 @@ export interface Config {
   secretKey: Buffer;
   /** Set when the three CUE_CANVAS_* variables are; null turns login off. */
   canvasLogin: CanvasLoginSettings | null;
+  questions: QuestionSettings;
+}
+
+/** Limits for quizzes on request (R6). */
+export interface QuestionSettings {
+  /** Characters of material sent for one quiz. */
+  maxChars: number;
+  /** Questions in one quiz. */
+  maxPerQuiz: number;
+  /** Quizzes a student may make in one day. */
+  maxPerDay: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -30,6 +41,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     canvasLogin: loadLoginSettings(env),
+    questions: {
+      maxChars: positiveInt(env, "CUE_QUESTION_MAX_CHARS", 30_000),
+      maxPerQuiz: positiveInt(env, "CUE_QUESTION_MAX_PER_QUIZ", 10),
+      maxPerDay: positiveInt(env, "CUE_QUESTION_MAX_PER_DAY", 20),
+    },
     port: Number(env.PORT ?? 3000),
     databaseFile: env.CUE_DB_FILE ?? "cue.db",
     secretKey,
@@ -49,4 +65,12 @@ function loadLoginSettings(env: NodeJS.ProcessEnv): CanvasLoginSettings | null {
     clientId: env.CUE_CANVAS_CLIENT_ID!,
     clientSecret: env.CUE_CANVAS_CLIENT_SECRET!,
   };
+}
+
+function positiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${name} must be a whole number of at least 1`);
+  return n;
 }

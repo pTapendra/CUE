@@ -60,6 +60,15 @@ export interface MaterialChanges {
   slides?: SlideFile | null;
 }
 
+/** A material's text for a quiz, and where it belongs. */
+export interface QuizText {
+  id: string;
+  topicId: string;
+  courseId: string;
+  examId: string | null;
+  text: string;
+}
+
 export interface MaterialOptions {
   now?: () => Date;
   /** Reads a slide file's text; tests replace it to check the time limit. */
@@ -138,6 +147,26 @@ export class MaterialService {
   courseMaterial(studentId: string, courseId: string): MaterialSummary[] {
     this.checkCourse(studentId, courseId);
     return this.repo.listMaterialsOfCourse(studentId, courseId).map((m) => this.summary(studentId, m));
+  }
+
+  /**
+   * The text of these materials for a quiz: each piece's note and slide text, with its topic, course and
+   * exam. Nothing else about the material (file names, titles) is given. IDs that aren't the student's
+   * are left out; the caller refuses the request when any is missing.
+   */
+  quizMaterial(studentId: string, ids: string[]): QuizText[] {
+    return this.repo.findMaterials(studentId, ids).map((m) => ({
+      id: m.id,
+      topicId: m.topicId,
+      courseId: m.courseId,
+      examId: m.examId,
+      text: [m.note, m.slideText].filter((t): t is string => !!t && t.trim() !== "").join("\n\n"),
+    }));
+  }
+
+  /** The current names of these topics of the student. */
+  topicNames(studentId: string, topicIds: string[]): Map<string, string> {
+    return this.repo.topicNames(studentId, [...new Set(topicIds)]);
   }
 
   getMaterial(studentId: string, id: string): MaterialDetail {
