@@ -1,9 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { useApi } from '../api/ApiContext';
-import type { ApiChange } from '../api/client';
-import type { Reminder, ReminderSettings } from '../api/types';
+import { friendlyMessage, type ApiChange } from '../api/client';
+import type { ItemStatus, Reminder, ReminderSettings } from '../api/types';
 import { navigationRef, whenNavigationReady } from '../navigation/navigationRef';
+import { FollowUpSheet } from '../screens/sheets/FollowUpSheet';
 import { Button, useToast } from '../ui/kit';
 import { radius, space, type, useTokens } from '../ui/tokens';
 import type { LocalNotifier, LocalReminder, NotificationPermission, ReminderTap } from './LocalNotifier';
@@ -15,6 +16,7 @@ export const ASKED_KEY = 'cue.reminders.asked';
 const ACCEPTS = /^\/api\/blocks\/(accept|[^/]+\/accept)$/;
 
 export const GONE_BLOCK = 'This study block is no longer in your plan.';
+export const GONE_FOLLOW_UP = 'This question has already been answered.';
 
 interface RemindersValue {
   inbox: Reminder[];
@@ -63,6 +65,10 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
   const [permission, setPermission] = useState<NotificationPermission>('undetermined');
   const [explaining, setExplaining] = useState(false);
   const [followUp, setFollowUp] = useState<ReminderTap | null>(null);
+  const [answering, setAnswering] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  /** The inbox as last loaded, for a follow-up tapped before or during a sync. */
+  const inboxRef = useRef<Reminder[]>([]);
   const running = useRef<Promise<void> | null>(null);
   const again = useRef(false);
   const mounted = useRef(true);
@@ -72,6 +78,7 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
       const list = await api.reminders();
       const allowed = await notifier.permission();
       if (!mounted.current) return;
+      inboxRef.current = list.inbox;
       setInbox(list.inbox);
       setSettings(list.settings);
       setPermission(allowed);
@@ -123,6 +130,7 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
   const open = useCallback(
     (tap: ReminderTap) => {
       if (tap.kind === 'follow_up') {
+        setAnswerError(null);
         setFollowUp(tap);
         return;
       }
@@ -142,6 +150,7 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
     mounted.current = true;
     const stopChanges = api.onChange((change: ApiChange) => {
       if (change.kind === 'account') {
+        inboxRef.current = [];
         setInbox([]);
         setFollowUp(null);
         notifier.cancelAll().catch(() => {});
@@ -169,8 +178,43 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
     };
   }, [api, notifier, sync, explainOnce, open]);
 
+  const followUpReminder = followUp ? (inbox.find((r) => r.id === followUp.reminderId) ?? null) : null;
+
+  // A follow-up tapped before its inbox entry has loaded (a tap that opened the app) waits for one sync; if it is
+  // still not there, it was answered or dismissed already.
+  useEffect(() => {
+    if (!followUp || inboxRef.current.some((r) => r.id === followUp.reminderId)) return;
+    let live = true;
+    sync().then(() => {
+      if (!live || !mounted.current || inboxRef.current.some((r) => r.id === followUp.reminderId)) return;
+      setFollowUp(null);
+      toast.show(GONE_FOLLOW_UP);
+    });
+    return () => {
+      live = false;
+    };
+  }, [followUp, sync, toast]);
+
+  async function answer(status: ItemStatus) {
+    if (!followUpReminder) return;
+    const id = followUpReminder.id;
+    setAnswering(true);
+    setAnswerError(null);
+    try {
+      await api.answerReminder(id, status);
+      inboxRef.current = inboxRef.current.filter((r) => r.id !== id);
+      setInbox((list) => list.filter((r) => r.id !== id));
+      setFollowUp(null);
+    } catch (err) {
+      setAnswerError(friendlyMessage(err));
+    } finally {
+      setAnswering(false);
+    }
+  }
+
   const dismiss = useCallback(
     async (id: string) => {
+      inboxRef.current = inboxRef.current.filter((r) => r.id !== id);
       setInbox((list) => list.filter((r) => r.id !== id));
       try {
         await api.dismissReminder(id);
@@ -189,6 +233,15 @@ export function RemindersProvider({ notifier, children }: { notifier: LocalNotif
   return (
     <RemindersContext.Provider value={value}>
       {children}
+      {followUpReminder ? (
+        <FollowUpSheet
+          reminder={followUpReminder}
+          busy={answering}
+          error={answerError}
+          onAnswer={answer}
+          onLater={() => setFollowUp(null)}
+        />
+      ) : null}
       {explaining ? <ReminderExplainer onAllow={() => answerExplainer(true)} onNotNow={() => answerExplainer(false)} /> : null}
     </RemindersContext.Provider>
   );

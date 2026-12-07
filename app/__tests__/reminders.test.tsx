@@ -3,8 +3,8 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import App from '../App';
 import { ApiClient } from '../src/api/client';
 import type { Item, Reminder, StudyBlock } from '../src/api/types';
-import type { NotificationPermission } from '../src/notifications/LocalNotifier';
-import { ASKED_KEY } from '../src/notifications/RemindersProvider';
+import type { NotificationPermission, ReminderTap } from '../src/notifications/LocalNotifier';
+import { ASKED_KEY, GONE_FOLLOW_UP, tapOf } from '../src/notifications/RemindersProvider';
 import { fakeNotifier } from '../test-support/fakeNotifier';
 import { fakeServer, memoryStore } from '../test-support/fakeServer';
 import { comeBackToApp, flush, press, tap, texts } from '../test-support/ui';
@@ -64,13 +64,21 @@ const followUp = (fields: Partial<Reminder> = {}): Reminder => ({
 
 let tree: ReactTestRenderer.ReactTestRenderer | undefined;
 
-async function open(opts: { permission?: NotificationPermission; setup?: (s: ReturnType<typeof fakeServer>) => void; store?: ReturnType<typeof memoryStore> } = {}) {
+async function open(
+  opts: {
+    permission?: NotificationPermission;
+    setup?: (s: ReturnType<typeof fakeServer>) => void;
+    store?: ReturnType<typeof memoryStore>;
+    launchTap?: ReminderTap;
+  } = {},
+) {
   const server = fakeServer();
   server.state.connected = true;
   server.state.items = [{ ...essay }];
   server.state.blocks = [block('block-1', 3, 18), block('block-2', 4, 18, 'proposed', 2)];
   opts.setup?.(server);
   const phone = fakeNotifier(opts.permission ?? 'granted');
+  phone.state.launchTap = opts.launchTap ?? null;
   const store = opts.store ?? memoryStore();
   const client = new ApiClient('http://cue.test', store, server.fetchImpl);
   await act(async () => {
@@ -294,5 +302,77 @@ describe('the inbox', () => {
     });
     await flush();
     expect(texts(root)).toContain('This study block is no longer in your plan.');
+  });
+});
+
+describe('the follow-up: "How did it go?"', () => {
+  /** A follow-up in the inbox, for the essay as it stands now. */
+  const withFollowUp =
+    (status: Item['status'] = 'not_started') =>
+    (s: ReturnType<typeof fakeServer>) => {
+      s.state.items[0]!.status = status;
+      s.state.reminders.inbox = [followUp()];
+    };
+
+  async function openFromInbox(root: Node) {
+    await tap(root, 'Reminders, 1 waiting');
+    await flush();
+    await press(root, 'How did it go? Essay draft');
+    await flush();
+  }
+
+  it('shows the item, its course, the block and where it stands now', async () => {
+    const { root } = await open({ setup: withFollowUp('in_progress') });
+    await openFromInbox(root);
+    expect(texts(root)).toEqual(
+      expect.arrayContaining(['How did it go?', 'Essay draft', 'Writing', 'Now: In progress', 'Not started', 'In progress', 'Done', 'Postponed', 'Later']),
+    );
+  });
+
+  it('Done sets the status, closes the sheet, and takes the follow-up out of the inbox', async () => {
+    const { server, root } = await open({ setup: withFollowUp() });
+    await openFromInbox(root);
+    await press(root, 'Done');
+    await flush();
+    expect(server.state.reminders.answered).toEqual({ 'r-follow': 'done' });
+    expect(server.state.items[0]!.status).toBe('done');
+    expect(texts(root)).not.toContain('Later');
+    expect(texts(root)).toContain('No reminders.');
+  });
+
+  it('Later closes it and leaves it in the inbox', async () => {
+    const { server, root } = await open({ setup: withFollowUp() });
+    await openFromInbox(root);
+    await press(root, 'Later');
+    await flush();
+    expect(server.state.reminders.answered).toEqual({});
+    expect(texts(root)).not.toContain('Later');
+    expect(texts(root)).toContain('How did it go? Essay draft');
+  });
+
+  it('a notification tap opens it while the app runs, and a tap that opened the app opens it at launch', async () => {
+    const running = await open({ setup: withFollowUp() });
+    await act(async () => {
+      running.phone.tap(tapOf(followUp()));
+    });
+    await flush();
+    expect(texts(running.root)).toContain('Now: Not started');
+    await act(async () => tree?.unmount());
+
+    const launched = await open({ setup: withFollowUp('postponed'), launchTap: tapOf(followUp()) });
+    expect(texts(launched.root)).toContain('Now: Postponed');
+    await press(launched.root, 'In progress');
+    await flush();
+    expect(launched.server.state.reminders.answered).toEqual({ 'r-follow': 'in_progress' });
+  });
+
+  it('says so when the tapped follow-up was already answered', async () => {
+    const { phone, root } = await open();
+    await act(async () => {
+      phone.tap(tapOf(followUp()));
+    });
+    await flush();
+    expect(texts(root)).toContain(GONE_FOLLOW_UP);
+    expect(texts(root)).not.toContain('Later');
   });
 });
