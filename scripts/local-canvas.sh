@@ -588,8 +588,9 @@ expose_with_ngrok() {
 # settings into server/.env of this checkout. The secrets in that file (the
 # key's secret, CUE_SECRET_KEY) are never printed.
 
-# The scopes Cue's login asks for: read courses, assignments and calendar events.
-CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events"
+# The scopes Cue's login asks for: read courses, assignments, calendar events,
+# and a course's files and modules (for Import from Canvas).
+CUE_SCOPES="url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments url:GET|/api/v1/calendar_events url:GET|/api/v1/courses/:course_id/files url:GET|/api/v1/courses/:course_id/files/:id url:GET|/api/v1/courses/:course_id/modules url:GET|/api/v1/courses/:course_id/modules/:module_id/items"
 
 # Run by rails runner in Canvas's web container. Reuses the key named Cue on the
 # root account (deleted keys don't count; a deactivated one is made active

@@ -9,6 +9,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** Something only a course from Canvas has, asked of a course the student added. */
+export class NotCanvasCourseError extends Error {
+  constructor() {
+    super("This course isn't from Canvas");
+    this.name = "NotCanvasCourseError";
+  }
+}
+
 /** A move the student asked for that breaks one of the move rules; the message says which. */
 export class BlockMoveError extends Error {
   constructor(message: string) {
@@ -163,6 +171,14 @@ export class ScheduleService {
   /** One of the student's courses, or null; for other subsystems that keep data under a course. */
   findCourse(studentId: string, courseId: string): Course | null {
     return this.repo.findCourse(studentId, courseId);
+  }
+
+  /** The Canvas ID of one of the student's courses from Canvas. */
+  canvasCourseId(studentId: string, courseId: string): string {
+    const id = this.repo.canvasCourseId(studentId, courseId);
+    if (id === undefined) throw new NotFoundError("Course");
+    if (id === null) throw new NotCanvasCourseError();
+    return id;
   }
 
   /** One of the student's items with its study time resolved, or null. */

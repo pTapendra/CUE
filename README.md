@@ -28,6 +28,20 @@ Without it, saved Canvas logins stop working when the server restarts.
 
 To turn on **Log in with Canvas**, also set `CUE_CANVAS_URL`, `CUE_CANVAS_CLIENT_ID` and `CUE_CANVAS_CLIENT_SECRET` (all three or none) from a Canvas developer key. Without them, students connect with a Canvas access token instead. For a local Canvas, `scripts/local-canvas.sh start` sets all three for you (see [Local Canvas](#local-canvas-optional)).
 
+The developer key needs these scopes, and only these (Cue only reads):
+
+```
+url:GET|/api/v1/courses
+url:GET|/api/v1/courses/:course_id/assignments
+url:GET|/api/v1/calendar_events
+url:GET|/api/v1/courses/:course_id/files
+url:GET|/api/v1/courses/:course_id/files/:id
+url:GET|/api/v1/courses/:course_id/modules
+url:GET|/api/v1/courses/:course_id/modules/:module_id/items
+```
+
+The last four are for **Import from Canvas**. A student who connected before they were added connects again to use it.
+
 ## Run the app
 
 With the server running, in a second terminal:

@@ -8,6 +8,10 @@ export const CANVAS_SCOPES = [
   "url:GET|/api/v1/courses",
   "url:GET|/api/v1/courses/:course_id/assignments",
   "url:GET|/api/v1/calendar_events",
+  "url:GET|/api/v1/courses/:course_id/files",
+  "url:GET|/api/v1/courses/:course_id/files/:id",
+  "url:GET|/api/v1/courses/:course_id/modules",
+  "url:GET|/api/v1/courses/:course_id/modules/:module_id/items",
 ] as const;
 
 export interface CanvasLoginSettings {

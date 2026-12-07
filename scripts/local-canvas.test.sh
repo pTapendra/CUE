@@ -745,7 +745,7 @@ test_scopes_match_the_servers() {
   ts="$(sed -n '/CANVAS_SCOPES = \[/,/\] as const/p' "$HERE/../server/src/canvas/CanvasLogin.ts" |
     sed -n 's/^ *"\(url:[^"]*\)",$/\1/p' | sort)"
   script="$(printf '%s\n' $CUE_SCOPES | sort)"
-  assert_eq "three scopes found" "3" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
+  assert_eq "seven scopes found" "7" "$(printf '%s\n' "$ts" | wc -l | tr -d ' ')"
   assert_eq "same scopes" "$ts" "$script"
 }
 
@@ -776,6 +776,8 @@ test_ensure_cue_login_writes_settings_and_never_prints_the_secret() {
   assert_contains "scope: courses" "url:GET|/api/v1/courses " "$log"
   assert_contains "scope: assignments" "url:GET|/api/v1/courses/:course_id/assignments" "$log"
   assert_contains "scope: calendar events" "url:GET|/api/v1/calendar_events" "$log"
+  assert_contains "scope: course files" "url:GET|/api/v1/courses/:course_id/files/:id" "$log"
+  assert_contains "scope: module items" "url:GET|/api/v1/courses/:course_id/modules/:module_id/items" "$log"
   assert_contains "makes a deactivated key active again" 'key.workflow_state = "active"' "$log"
   assert_contains "says what it does" "Setting up Canvas login for Cue (about a minute)..." "$(cat "$T/out")"
   assert_contains "says to restart" "Restart Cue's server so it picks up Canvas login." "$(cat "$T/out")"
