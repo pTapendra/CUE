@@ -15,12 +15,21 @@
 //   GET    /api/v1/courses
 //   GET    /api/v1/courses/:id/assignments
 //   GET    /api/v1/calendar_events
+//   GET    /api/v1/courses/:id/files                (Database Systems hides its Files tab)
+//   GET    /api/v1/courses/:id/files/:file_id
+//   GET    /api/v1/courses/:id/modules
+//   GET    /api/v1/courses/:id/modules/:module_id/items
+//   GET    /files/:id/download?verifier=...         redirects to the file store
+//
+// Downloads redirect to a second listener on the next port, standing in for
+// the file store Canvas uses. Like it, the store refuses a request that
+// carries an Authorization header, so Cue must not send its token there.
 //
 // Dates count from the day this starts (like running the seed). Restart it to
 // move them to today. State (codes, revoked tokens) lives in memory only.
 //
 // Settings (environment variables):
-//   MOCK_CANVAS_PORT           default 4000
+//   MOCK_CANVAS_PORT           default 4000 (the file store uses the next port)
 //   MOCK_CANVAS_CLIENT_ID      default cue-mock
 //   MOCK_CANVAS_CLIENT_SECRET  default cue-mock-secret
 //   MOCK_CANVAS_TOKEN_SECONDS  default 3600; make it small to test renewal
@@ -103,14 +112,93 @@ function buildData(seed, start) {
 
 const data = buildData(readSeed(SEED_FILE), new Date());
 
+// --- course files ------------------------------------------------------------
+// Software Engineering: one file in Files and a module, one only in a module,
+// one locked. Database Systems hides its Files tab; its slides are in a module.
+// Applied Statistics has no files.
+
+/** A small valid PDF, one page per string, so Cue reads real text. */
+function makePdf(pages) {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const kids = [];
+  for (const text of pages) {
+    const lines = text.match(/.{1,80}(\s|$)/g).map((l) => l.trim().replace(/[\\()]/g, (c) => `\\${c}`));
+    const stream = `BT /F1 12 Tf 60 740 Td\n${lines.map((l, i) => `${i ? "0 -16 Td " : ""}(${l}) Tj`).join("\n")}\nET`;
+    objects.push(`<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length} 0 R >>`);
+    kids.push(objects.length);
+  }
+  objects[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((body, i) => {
+    const at = Buffer.byteLength(out, "latin1");
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = Buffer.byteLength(out, "latin1");
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+const SLIDES = {
+  "Week 1 - Introduction.pdf": [
+    "Software engineering is the disciplined way of building software that works, can be changed and is delivered on time. A process gives the team a shared order of work: requirements, design, construction, testing and maintenance.",
+    "Requirements say what the system must do. A functional requirement describes a behaviour, such as letting a student see their exams. A non-functional requirement describes a quality, such as answering within two seconds.",
+  ],
+  "Week 3 - Design patterns.pdf": [
+    "A design pattern is a named, reusable solution to a problem that keeps coming up in design. Patterns give a team words for designs: saying Observer is quicker than explaining the whole idea.",
+    "The Observer pattern lets a subject notify a list of observers when its state changes, without knowing their classes. The Strategy pattern puts each algorithm in its own class behind one interface, so the algorithm can be swapped at run time.",
+    "The Adapter pattern converts the interface of a class into the interface its clients expect, so classes that could not work together can. It is often used to wrap a library or an outside service.",
+  ],
+  "Final review.pdf": ["The final exam covers every week."],
+  "Normalization.pdf": [
+    "Normalization organises a relational database to reduce repeated data. First normal form requires each column to hold a single value and each row to be unique.",
+    "Second normal form removes partial dependencies on a composite key. Third normal form removes transitive dependencies, so every non-key column depends only on the key.",
+  ],
+};
+
+/** Days before `start`, as Canvas's updated_at. */
+const daysAgo = (start, days) => new Date(start.getTime() - days * 86400000).toISOString();
+
+function buildFiles(start) {
+  const file = (course, n, name, fields) => ({
+    id: course * 100 + n,
+    course,
+    display_name: name,
+    filename: name.replace(/\s+/g, "_"),
+    "content-type": "application/pdf",
+    updated_at: daysAgo(start, fields.daysAgo),
+    locked_for_user: fields.locked === true,
+    inFiles: fields.inFiles !== false,
+    bytes: makePdf(SLIDES[name]),
+    verifier: rand(),
+  });
+  const files = [
+    file(101, 1, "Week 1 - Introduction.pdf", { daysAgo: 30 }),
+    file(101, 2, "Week 3 - Design patterns.pdf", { daysAgo: 14, inFiles: false }),
+    file(101, 3, "Final review.pdf", { daysAgo: 2, locked: true }),
+    file(102, 1, "Normalization.pdf", { daysAgo: 10, inFiles: false }),
+  ];
+  // Week 3 comes without its items, as Canvas does for big modules: Cue reads them separately.
+  const modules = [
+    { id: 1, course: 101, name: "Week 1", fileIds: [10101], inline: true },
+    { id: 3, course: 101, name: "Week 3", fileIds: [10102, 10103], inline: false },
+    { id: 21, course: 102, name: "Unit 1", fileIds: [10201], inline: true },
+  ];
+  return { files, modules, hiddenFiles: new Set([102]) };
+}
+
 // --- tokens ------------------------------------------------------------------
 // Tokens carry the student ID, so they keep working if this restarts; expiry
 // and revocation are remembered only while it runs.
 
+const rand = () => randomBytes(12).toString("hex");
+const STARTED = new Date();
+const courseFiles = buildFiles(STARTED);
 const codes = new Map(); // code -> { studentId, expires }
 const accessExpiry = new Map(); // access token -> ms
 const revokedGrants = new Set();
-const rand = () => randomBytes(12).toString("hex");
 
 function issue(studentId, grant = rand()) {
   const access = `mock-access.${studentId}.${grant}.${rand()}`;
@@ -268,8 +356,78 @@ function handleApi(req, res, url) {
       .filter((e) => Date.parse(e.start_at) >= from && Date.parse(e.start_at) <= to);
     return sendPage(req, res, url, rows);
   }
+  if (/^\/api\/v1\/courses\/\d+\/(files|modules)/.test(path)) return handleFiles(req, res, url, path, myCourses);
   return send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
 }
+
+const notFound = (res) => send(res, 404, { errors: [{ message: "The specified resource does not exist." }] });
+
+/** A Canvas file object; a locked file has no download address. */
+function fileJson(req, f) {
+  const url = f.locked_for_user ? "" : `http://${req.headers.host}/files/${f.id}/download?download_frd=1&verifier=${f.verifier}`;
+  const { id, display_name, filename, updated_at, locked_for_user } = f;
+  return { id, display_name, filename, size: f.bytes.length, "content-type": f["content-type"], updated_at, locked_for_user, url };
+}
+
+/** Files and modules of the student's courses. */
+function handleFiles(req, res, url, path, myCourses) {
+  const m = /^\/api\/v1\/courses\/(\d+)\/(files|modules)(?:\/(\d+))?(\/items)?$/.exec(path);
+  if (!m) return notFound(res);
+  const course = myCourses.find((c) => c.id === Number(m[1]));
+  if (!course) return notFound(res);
+  const [, , kind, sub, items] = m;
+  if (kind === "files" && !items) {
+    if (sub) {
+      const f = courseFiles.files.find((x) => x.course === course.id && x.id === Number(sub));
+      return f ? send(res, 200, fileJson(req, f)) : notFound(res);
+    }
+    // A hidden Files tab: Canvas answers a student like this, though the token is fine.
+    if (courseFiles.hiddenFiles.has(course.id)) return send(res, 401, { status: "unauthorized", errors: [{ message: "user not authorized to perform that action" }] });
+    const types = url.searchParams.getAll("content_types[]");
+    const rows = courseFiles.files.filter((f) => f.course === course.id && f.inFiles && (types.length === 0 || types.includes(f["content-type"])));
+    return sendPage(req, res, url, rows.map((f) => fileJson(req, f)));
+  }
+  if (kind === "modules") {
+    const itemsOf = (mod) => mod.fileIds.map((id, i) => ({ id: mod.id * 100 + i, type: "File", content_id: id, title: courseFiles.files.find((f) => f.id === id).display_name }));
+    const mods = courseFiles.modules.filter((x) => x.course === course.id);
+    if (sub && items) {
+      const mod = mods.find((x) => x.id === Number(sub));
+      return mod ? sendPage(req, res, url, itemsOf(mod)) : notFound(res);
+    }
+    if (sub) return notFound(res);
+    const withItems = url.searchParams.getAll("include[]").includes("items");
+    return sendPage(req, res, url, mods.map((mod) => ({ id: mod.id, name: mod.name, ...(withItems && mod.inline ? { items: itemsOf(mod) } : {}) })));
+  }
+  return notFound(res);
+}
+
+/** /files/:id/download: with the file's verifier or a valid token, redirects to the file store. */
+function handleDownload(req, res, url) {
+  const id = Number(/^\/files\/(\d+)\/download$/.exec(url.pathname)[1]);
+  const f = courseFiles.files.find((x) => x.id === id && !x.locked_for_user);
+  if (!f) return notFound(res);
+  const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+  const student = studentForToken(token);
+  if (url.searchParams.get("verifier") !== f.verifier && !(student && student.courseIds.includes(f.course))) return unauthorized(res);
+  const host = (req.headers.host ?? "localhost").replace(/:\d+$/, "");
+  const sig = storeSignature(f);
+  return send(res, 302, "", { Location: `http://${host}:${PORT + 1}/blob/${f.id}/${encodeURIComponent(f.filename)}?sig=${sig}` });
+}
+
+const storeKey = rand();
+const storeSignature = (f) => `${f.id}-${storeKey}`;
+
+/** The file store: serves a file for a good signature, and refuses any request with a token. */
+const store = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://store");
+  console.log(`store ${req.method} ${url.pathname}${req.headers.authorization ? " (refused: Authorization header)" : ""}`);
+  if (req.headers.authorization) return send(res, 400, { error: "Only one auth mechanism allowed" });
+  const m = /^\/blob\/(\d+)\//.exec(url.pathname);
+  const f = m && courseFiles.files.find((x) => x.id === Number(m[1]));
+  if (!f || req.method !== "GET" || url.searchParams.get("sig") !== storeSignature(f)) return send(res, 403, { error: "AccessDenied" });
+  res.writeHead(200, { "Content-Type": f["content-type"], "Content-Length": f.bytes.length });
+  res.end(f.bytes);
+});
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -278,6 +436,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/login/oauth2/auth" && req.method === "GET") return handleAuthorize(req, res, url);
     if (url.pathname === "/login/oauth2/token" && (req.method === "POST" || req.method === "DELETE")) return await handleToken(req, res);
     if (url.pathname.startsWith("/api/v1/") && req.method === "GET") return handleApi(req, res, url);
+    if (/^\/files\/\d+\/download$/.test(url.pathname) && req.method === "GET") return handleDownload(req, res, url);
     if (url.pathname === "/") return send(res, 200, "<!doctype html><title>Mock Canvas</title><p>Mock Canvas is running.</p>");
     send(res, 404, { errors: [{ message: "Not found" }] });
   } catch (err) {
@@ -286,6 +445,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
+store.listen(PORT + 1, "0.0.0.0");
 server.listen(PORT, "0.0.0.0", () => {
   const addresses = Object.values(networkInterfaces())
     .flat()

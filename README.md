@@ -74,6 +74,8 @@ npm run mock-canvas         # prints the lines for server/.env
 
 Put the four lines it prints into `server/.env` and restart the server. **Log in with Canvas** then lists the demo students: tap one. To try the token form instead, leave the `CUE_CANVAS_*` lines out and use a student's first name in lowercase (`maya`, `liam`, ...) as the token. The address in `CUE_CANVAS_URL` changes when you change Wi-Fi, and dates count from the day the mock starts. Before a release, test once against a real Canvas.
 
+For **Import from Canvas**, Software Engineering has three slide files: one in Files and a module, one only in a module, and one locked (not listed). Database Systems hides its Files tab, so its slides show only through its module. Applied Statistics has none. Downloads go through a second port (the next one, 4001 by default) standing in for Canvas's file store; like the real one, it refuses any request carrying a token.
+
 ## Local Canvas (optional)
 
 To try Cue without a school's Canvas, run Canvas in Docker on a Mac:
