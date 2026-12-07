@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { RootScreenProps } from '../../navigation/types';
 import { Button, ErrorBanner, IconButton } from '../../ui/kit';
 import { radius, space, type, useTokens } from '../../ui/tokens';
-import { OFFLINE_NOTE, TRIMMED_NOTE, progressLabel, resultLines } from '../../viewmodels/quiz';
+import { FLAG_REASONS, OFFLINE_NOTE, TRIMMED_NOTE, progressLabel, resultLines } from '../../viewmodels/quiz';
 import { useQuiz } from '../../viewmodels/useQuiz';
 
 /** A quiz, one question at a time, with feedback after each answer; then the score per topic. */
@@ -96,8 +96,17 @@ export function QuizScreen({ navigation, route }: RootScreenProps<'Quiz'>) {
           {marked ? <Button title={run.last ? 'See results' : 'Next'} busy={run.busy} onPress={run.next} /> : null}
           {run.flagged ? (
             <Text style={[type.body, { color: colors.text2 }]}>Flagged. This question won't count.</Text>
+          ) : run.choosingReason ? (
+            <View style={styles.reasons}>
+              <Text style={[type.bodyStrong, { color: colors.text }]}>What's wrong with it?</Text>
+              {FLAG_REASONS.map((r) => (
+                <Button key={r.value} title={r.label} variant="secondary" busy={run.busy} onPress={() => run.flag(r.value)} />
+              ))}
+              <Button title="Flag without a reason" variant="plain" busy={run.busy} onPress={() => run.flag(null)} />
+              <Button title="Cancel" variant="plain" onPress={run.cancelFlag} />
+            </View>
           ) : (
-            <Button title="Flag this question" variant="plain" onPress={run.flag} />
+            <Button title="Flag this question" variant="plain" onPress={run.startFlag} />
           )}
         </View>
       </ScrollView>
@@ -113,6 +122,7 @@ const styles = StyleSheet.create({
   options: { gap: space.sm },
   option: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52, borderRadius: radius.md, paddingHorizontal: space.lg, paddingVertical: space.md },
   feedback: { gap: space.sm },
+  reasons: { gap: space.sm },
   quote: { borderRadius: radius.md, padding: space.md, gap: space.xs },
   actions: { gap: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },

@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useApi } from '../api/ApiContext';
 import { friendlyMessage } from '../api/client';
-import type { AnswerMarked, QuizResult, QuizStarted } from '../api/types';
+import type { AnswerMarked, FlagReason, QuizResult, QuizStarted } from '../api/types';
 
 /**
  * Taking a quiz, one question at a time: answer it (the server marks it), see the feedback, flag it if it's
- * bad, go to the next. After the last question, the result.
+ * bad (with a reason, if the student gives one), go to the next. After the last question, the result.
  */
 export function useQuiz(quiz: QuizStarted) {
   const api = useApi();
@@ -13,6 +13,8 @@ export function useQuiz(quiz: QuizStarted) {
   const [chosen, setChosen] = useState<number | null>(null);
   const [marked, setMarked] = useState<AnswerMarked | null>(null);
   const [flagged, setFlagged] = useState<Set<string>>(new Set());
+  /** The reasons are shown: the student pressed Flag this question. */
+  const [choosingReason, setChoosingReason] = useState(false);
   const [result, setResult] = useState<QuizResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,13 +53,19 @@ export function useQuiz(quiz: QuizStarted) {
       if (res) setMarked(res);
       else setChosen(null);
     },
-    flag: async () => {
+    choosingReason,
+    startFlag: () => setChoosingReason(true),
+    cancelFlag: () => setChoosingReason(false),
+    flag: async (reason: FlagReason | null) => {
       if (!question || flagged.has(question.id)) return;
       const ok = await attempt(async () => {
-        await api.flagQuestion(quiz.id, question.id);
+        await api.flagQuestion(quiz.id, question.id, reason);
         return true;
       });
-      if (ok) setFlagged((prev) => new Set(prev).add(question.id));
+      if (ok) {
+        setFlagged((prev) => new Set(prev).add(question.id));
+        setChoosingReason(false);
+      }
     },
     next: async () => {
       if (!last) {
@@ -65,6 +73,7 @@ export function useQuiz(quiz: QuizStarted) {
         setChosen(null);
         setMarked(null);
         setError(null);
+        setChoosingReason(false);
         return;
       }
       const res = await attempt(() => api.quizResult(quiz.id));

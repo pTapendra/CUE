@@ -75,6 +75,8 @@ export function fakeServer() {
       fail: null as { status: number; error: string; message: string } | null,
       answers: {} as Record<string, number>,
       flagged: [] as string[],
+      /** The reason sent with each flag, by question ID. */
+      reasons: {} as Record<string, string | null>,
     },
     calls: [] as { method: string; path: string; query: Record<string, string>; body: any; auth: string | null }[],
   };
@@ -226,7 +228,7 @@ export function fakeServer() {
   }
 
   /** Quizzes, as the real server answers them (only what the app uses). */
-  function quizRoute(method: string, path: string): { status: number; body?: unknown } | null {
+  function quizRoute(method: string, path: string, body?: { reason?: string | null }): { status: number; body?: unknown } | null {
     const q = state.quiz;
     if (method === 'POST' && path === '/api/quizzes') {
       if (q.fail) return { status: q.fail.status, body: { error: q.fail.error, message: q.fail.message } };
@@ -239,6 +241,7 @@ export function fakeServer() {
       if (!question) return notFound;
       if (m[2] === 'flag') {
         q.flagged.push(question.id);
+        q.reasons[question.id] = body?.reason ?? null;
         return { status: 204 };
       }
       if (question.id in q.answers) return { status: 409, body: { error: 'already_answered', message: 'x' } };
@@ -427,7 +430,7 @@ export function fakeServer() {
     let material: ReturnType<typeof materialRoute> = null;
     if (switched && auth !== null && auth !== `Bearer ${state.switchToken}`) {
       result = { status: 401, body: { error: 'unauthorized', message: 'x' } };
-    } else if ((material = materialRoute(method, url.pathname, body, Object.fromEntries(url.searchParams)) ?? quizRoute(method, url.pathname) ?? answer(url.pathname, body))) {
+    } else if ((material = materialRoute(method, url.pathname, body, Object.fromEntries(url.searchParams)) ?? quizRoute(method, url.pathname, body) ?? answer(url.pathname, body))) {
       result = material;
     } else if (method === 'POST' && block) {
       const found = state.blocks.find((k) => k.id === block[1]);

@@ -244,6 +244,9 @@ export interface ImportResult {
   error: { error: string; message: string } | null;
 }
 
+/** Why a student flagged a question; optional. */
+export type FlagReason = 'wrong_answer' | 'not_in_material' | 'unclear' | 'other';
+
 /** Where a quiz was started from; it decides what is preselected and, for an exam, what can be chosen. */
 export type QuizScope =
   | { kind: 'topic'; courseId: string; topicId: string }

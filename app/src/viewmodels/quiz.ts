@@ -1,5 +1,13 @@
-import type { Material, QuizResult, QuizScope } from '../api/types';
+import type { FlagReason, Material, QuizResult, QuizScope } from '../api/types';
 import { notePreview } from './topics';
+
+/** The reasons a student can give for flagging a question, in the order shown. */
+export const FLAG_REASONS: { value: FlagReason; label: string }[] = [
+  { value: 'wrong_answer', label: 'Wrong answer' },
+  { value: 'not_in_material', label: 'Not in my material' },
+  { value: 'unclear', label: 'Unclear' },
+  { value: 'other', label: 'Other' },
+];
 
 export const COUNT_MIN = 3;
 export const COUNT_MAX = 10;

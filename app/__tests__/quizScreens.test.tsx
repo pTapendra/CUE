@@ -250,9 +250,35 @@ describe('taking a quiz', () => {
     expect(texts(root)).toContain('Software Engineering');
   });
 
+  it('flags a question with the reason the student picks, or none', async () => {
+    const { root, server } = await started();
+    await press(root, 'Flag this question');
+    expect(texts(root)).toEqual(
+      expect.arrayContaining(["What's wrong with it?", 'Wrong answer', 'Not in my material', 'Unclear', 'Other', 'Flag without a reason', 'Cancel']),
+    );
+    await press(root, 'Cancel');
+    expect(texts(root)).not.toContain('Unclear');
+    expect(server.state.quiz.flagged).toEqual([]);
+
+    await press(root, 'Flag this question');
+    await press(root, 'Not in my material');
+    await flush();
+    expect(server.state.quiz.reasons).toEqual({ q1: 'not_in_material' });
+    expect(texts(root)).toContain("Flagged. This question won't count.");
+
+    await press(root, 'Notifies listeners');
+    await flush();
+    await press(root, 'Next');
+    await press(root, 'Flag this question');
+    await press(root, 'Flag without a reason');
+    await flush();
+    expect(server.state.quiz.reasons).toEqual({ q1: 'not_in_material', q2: null });
+  });
+
   it('flags a question so it doesn’t count', async () => {
     const { root, server } = await started();
     await press(root, 'Flag this question');
+    await press(root, 'Unclear');
     await flush();
     expect(server.state.calls.some((c) => c.method === 'POST' && c.path === '/api/quizzes/quiz-1/questions/q1/flag')).toBe(true);
     expect(texts(root)).toContain("Flagged. This question won't count.");

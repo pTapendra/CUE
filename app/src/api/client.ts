@@ -2,6 +2,7 @@ import type {
   AnswerMarked,
   CanvasFile,
   CanvasLoginStart,
+  FlagReason,
   ConnectionStatus,
   Course,
   ImportResult,
@@ -334,8 +335,9 @@ export class ApiClient {
     return this.call<AnswerMarked>('POST', `/api/quizzes/${quizId}/questions/${questionId}/answer`, { choice });
   }
 
-  flagQuestion(quizId: string, questionId: string) {
-    return this.call<void>('POST', `/api/quizzes/${quizId}/questions/${questionId}/flag`, {});
+  /** Flags a question so it doesn't count; the reason is optional. */
+  flagQuestion(quizId: string, questionId: string, reason: FlagReason | null) {
+    return this.call<void>('POST', `/api/quizzes/${quizId}/questions/${questionId}/flag`, { reason });
   }
 
   quizResult(quizId: string) {
