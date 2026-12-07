@@ -1,7 +1,7 @@
 # Study material, quizzes on request and weak topics (design)
 
 Date: 2026-12-05
-Status: approved 2026-12-06, with changes (folded in below and listed in section 14)
+Status: approved 2026-12-06, with changes (folded in below and listed in section 14). Section 16 (Import from Canvas, slice a2) added 2026-12-06, waiting for review.
 Builds on: *Cue Architecture and Design* (repo root PDF, "the P2 design"), the P1 requirements R5–R7 and N1, N3, N4, and the current code on `main`.
 
 Marked **(decided)** = given in the requirements or the P2 design. Marked **(my call)** = a proposal in this document; check these while reading.
@@ -22,7 +22,7 @@ Cue's promise is "plans the work, tells you when to start it, and tests whether 
 - Images, diagrams or text inside pictures (no OCR). **(decided)**
 - Speaker notes in PPTX files, and old `.ppt` files. **(my call)**
 - Quiz history screens, scores over time, streaks, or a progress chart. Only the last quiz per topic is shown. **(my call)**
-- Reading course files from Canvas. Cue never writes to Canvas and adds no Canvas request (N4). **(decided)**
+- ~~Reading course files from Canvas.~~ Changed 2026-12-06: importing a course's slide files on request is added as slice (a2), section 16. Cue still never writes to Canvas (N4). **(decided)**
 - Changing how many study blocks an exam gets based on results. Results change only which topics a block lists. **(my call)**
 - Reminders that mention quizzes (the Reminder Service isn't built yet).
 - Sharing material between students.
@@ -362,3 +362,197 @@ Until slice 4, flagging takes no reason (the reason field is optional in the API
 - How the offline generator chooses words, as long as it is deterministic and its questions pass the source check.
 - Test fixture files for PDF and PPTX (built in the test where possible).
 - Layout details within the existing UI kit and tokens.
+
+## 16. Import from Canvas (slice a2)
+
+Added 2026-12-06, before slice (b). Status: **waiting for review**. Marked **(decided)** = from the request; **(my call)** = a proposal to check.
+
+### 16.1 What it does
+
+- The material sheet gets a second way to add slides, next to **Choose file**: **Import from Canvas**. Uploading stays as it is. **(decided)**
+- It lists the PDF and PPTX files of this course that the student can see in Canvas, newest first (by Canvas's `updated_at`), each with its name, size and where it was found: "Files", or the name of the module it is in. A file in both shows the module name, since that tells the student more. **(my call)**
+- The student picks one or more. Each becomes its own piece of material under the sheet's topic (and exam, if one is chosen), read with the same text extraction and limits as an upload: 25 MB, 500 pages, 20 seconds, 300,000 characters, and the little-text warning. **(decided)**
+- A file already imported into this topic shows **Already added** and can't be picked. The same file may go under a different topic. **(decided: per topic)**
+- Nothing is imported automatically, Cue never suggests importing, and no screen mentions it outside the material sheet. **(decided)**
+- **Where the button shows (my call):** only for a course that came from Canvas (`source = 'canvas'`). A course added by hand has nothing to import from.
+
+**In the sheet (my call):**
+- **Adding, one file picked:** it takes the place of a chosen upload, exactly like a picked file. The sheet shows its name with "From Canvas", and the note and exam save with it.
+- **Adding, several files picked:** the Slides area lists them ("3 files from Canvas"). The note field is replaced by the line *"Each file is added as its own material."*, because one note can't belong to several pieces. Save imports them one by one.
+- **Editing:** Import from Canvas picks one file, which replaces the slides, as Replace file does.
+- **Choosing an upload** after picking Canvas files clears the Canvas pick, and the other way round.
+- **At most 5 files per import (my call):** each can take a download plus up to 20 seconds of reading, and the student waits on one screen. Picking a sixth is disabled, with the line *"Up to 5 files at a time."*
+
+### 16.2 Canvas reads (read-only, N4)
+
+All through the `CanvasClient` adapter, as new read methods, with matching fakes. **(decided)**
+
+| What | Request |
+| --- | --- |
+| Course files | `GET /api/v1/courses/:id/files?content_types[]=application/pdf&content_types[]=application/vnd.openxmlformats-officedocument.presentationml.presentation&per_page=100`, paginated as now. **(decided)** |
+| Modules | `GET /api/v1/courses/:id/modules?include[]=items&per_page=100`, paginated. **(decided)** Canvas may leave `items` out of a module with many items. For such a module, Cue reads `GET /api/v1/courses/:id/modules/:module_id/items?per_page=100`. **(my call; Canvas's docs require it)** |
+| One file | `GET /api/v1/courses/:id/files/:file_id`, for each module item of type `File` (by its `content_id`) not already in the Files list. **(decided)** At most 4 at a time and 200 per listing. **(my call)** |
+| Download | The file's `url`, as described below. |
+
+**Files tab hidden.** Many instructors hide the Files tab. A refusal of the Files list (`403`, `404`, or a `401` that is about this resource, not the token) or an empty list falls back to modules and doesn't fail. **(decided)**
+- Canvas answers both "this token is no good" and "this user may not see this" with `401`. Cue tells them apart by the body (my call; check against a real Canvas):
+  - `{"status":"unauthorized"}` means this resource: a new `CanvasForbiddenError`.
+  - Anything else, such as "Invalid access token." or "Insufficient scopes on access token.", is the existing `CanvasAuthError`, which renews the login once and then asks the student to reconnect.
+- If the modules list is refused for the same reason, the listing is empty, not an error.
+
+**Merging.** Both lists are joined by Canvas file ID, without duplicates. **(decided)**
+
+**Skipped from the list (decided):**
+- files with `locked_for_user` set;
+- files that are not PDF or PPTX (by `content-type`, or a `.pdf` / `.pptx` name when Canvas gives a generic type);
+- files whose `size` is over 25 MB.
+
+Skipped files are not shown and not counted. **(my call)**
+
+**Download (decided):**
+- Cue reads the file again (`GET …/files/:file_id`) just before downloading. It checks the lock and the size again, and uses only the `url` from that reply, never one sent by the app.
+- Redirects are followed by hand, at most 5.
+- **The Canvas token goes only to the Canvas origin.** Once a redirect leaves that origin (for example to signed storage), every later request goes without `Authorization`, even if a redirect points back. No other header carries the token.
+- Downloads use `http` or `https` only. `http` to another host is allowed only when `CUE_ALLOW_INSECURE_CANVAS` is set (the mock). **(my call)**
+- The body is read with a running count and stopped past 25 MB, whatever `size` said. The download is given up after 60 seconds. **(my call)**
+- The bytes must really be a PDF or PPTX, checked as for uploads. Anything else gets `unreadable_file`, and nothing is saved.
+
+**To check against a real Canvas before release (my call):**
+- The file `url` carries a `verifier`, which lets the student's browser download it. A scoped token may be refused on that non-API path ("Insufficient scopes").
+- Plan: if the Canvas-origin download returns 401 and the URL has a `verifier`, try once more without the token.
+- The mock can't prove how Canvas behaves here, so the final report will list it as untested.
+
+**Scopes.** Cue's login asks for a fixed list of scopes (`CANVAS_SCOPES` in `CanvasLogin.ts`, `CUE_SCOPES` in `scripts/local-canvas.sh`, kept equal by a script test). Four are added:
+```
+url:GET|/api/v1/courses/:course_id/files
+url:GET|/api/v1/courses/:course_id/files/:id
+url:GET|/api/v1/courses/:course_id/modules
+url:GET|/api/v1/courses/:course_id/modules/:module_id/items
+```
+- The README lists all seven, for whoever creates the developer key. **(decided)**
+- **A student who logged in before this change** has a token without the new scopes. Canvas then answers "Insufficient scopes", which is a `CanvasAuthError`, and the student sees the reconnect message below.
+- Their schedule sync keeps working. Logging in again gives the new scopes. **(my call: no migration of old logins)**
+- Students who connected with a personal access token aren't limited by scopes.
+
+### 16.3 Server design
+
+**Canvas Reader** (owns the token and `withClient`, so it does the reads):
+- `CanvasClient` gains:
+  - `listCourseFiles(courseId)`, which returns `CanvasFile[]` or throws `CanvasForbiddenError`;
+  - `listModules(courseId)`, which returns `CanvasModule[]` (with `items` or not);
+  - `listModuleItems(courseId, moduleId)`;
+  - `getCourseFile(courseId, fileId)`;
+  - `download(url, maxBytes, signal)`, which returns the file's bytes.
+- `CanvasFile = { id, name, size, contentType, updatedAt, lockedForUser, url }`.
+- `HttpCanvasClient` builds them; `FakeCanvasClient` serves them from test data and records every request, with its headers.
+- `CanvasReaderService` gains `listCourseFiles(studentId, courseId)` and `downloadCourseFile(studentId, courseId, fileId)`. Both take Cue's course ID, which must be a Canvas course of this student. They turn it into the Canvas course ID through a new `ScheduleService.canvasCourseId(studentId, courseId)`.
+
+**Material Store:**
+- `MaterialService.addMaterial` takes the slides as `{ name, bytes }` (as now) plus an optional `canvas: { fileId, updatedAt }`.
+- A topic's imported Canvas file IDs come from `importedCanvasFiles(studentId, topicId)`.
+- The Material Store never calls Canvas. The API layer composes the two services, as it does for other cross-subsystem replies. **(my call)**
+
+**Data: migration 6** (the quiz tables of slice b move to migrations 7 and 8):
+```sql
+ALTER TABLE materials ADD COLUMN source TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'canvas'));
+ALTER TABLE materials ADD COLUMN canvas_file_id TEXT;      -- set only when source = 'canvas'
+ALTER TABLE materials ADD COLUMN canvas_updated_at TEXT;   -- the file's updated_at when imported
+CREATE UNIQUE INDEX materials_canvas_file ON materials (topic_id, canvas_file_id) WHERE canvas_file_id IS NOT NULL;
+```
+- `source` says where the slides came from. Material with only a note is `upload`. **(decided: the values; my call: a note counts as `upload`)**
+- Replacing imported slides with an upload, or removing them, sets `source = 'upload'` and clears both Canvas columns.
+- Still only the extracted text is kept, never the file. The downloaded bytes live in memory for the one request. **(decided)**
+- `canvas_updated_at` is stored for later. Nothing shows "updated in Canvas since" yet. **(my call)**
+
+### 16.4 API
+
+| Method and path | Body / reply |
+| --- | --- |
+| `GET /courses/:courseId/canvas-files?topicId=` | `{ files: { id, name, size, updatedAt, foundIn, alreadyAdded }[] }`, newest first. `foundIn` is `"Files"` or a module name. `alreadyAdded` is relative to `topicId` (false without it). |
+| `POST /materials/import` | JSON `{ topicId` *or* `courseId + topicName, examId?, note?, canvasFileIds: string[] }`, 1 to 5 IDs; `note` only with one ID → `{ results: { canvasFileId, material: MaterialSummary \| null, warning: string \| null, error: { error, message } \| null }[] }` |
+| `PATCH /materials/:id` | also accepts `canvasFileId` (instead of `slides`) to replace the slides with that Canvas file |
+
+- An import reads each file in turn and saves each on its own. One bad file doesn't undo the others, and the reply says what happened to each. It returns `200` when the request itself was valid. **(my call)**
+- An empty or refused request gives the usual `400 invalid_request`.
+- A course of another student gives `404 not_found`, before any Canvas request. **(decided)**
+- A course added by hand gives `400 not_canvas_course`.
+- `MaterialSummary` gains `source: "upload" | "canvas"`.
+- Errors that stop the whole request: `409 canvas_not_connected`, `409 canvas_token_rejected` and `502 canvas_unavailable`, as now.
+
+### 16.5 What the student sees
+
+| Situation | Where | Text |
+| --- | --- | --- |
+| Canvas no longer accepts the token (including a login made before the new scopes) | the import list, in place of the list | *"Canvas no longer accepts Cue's access. Connect again."* (existing) and a **Settings** button **(my call)** |
+| Canvas not connected | same | *"Connect your Canvas account first."* (existing) |
+| Canvas down or slow | same | *"Canvas is not responding right now. Try again later."* with **Try again** **(my call: the schedule's wording mentions the schedule, so the import gets its own)** |
+| No files found (nothing listed after skipping) | same | *"No PDF or PowerPoint files found for this course in Canvas."* **(my call)** |
+| A file over 25 MB at import (it grew after listing) | the line under the file, after Save | *"This file is too large. Cue reads slide files up to 25 MB."* (existing) |
+| A file locked at import | same | *"This file is locked in Canvas, so Cue can't read it."* **(my call)** |
+| A file gone from Canvas | same | *"This file is no longer in Canvas."* **(my call)** |
+| Not really a PDF or PPTX, damaged, too long to read | same | *"Cue can't read this file. Use a PDF or PowerPoint (.pptx) file."* (existing) |
+| Already added to this topic | the row, and the per-file error if sent anyway | *"Already added"* in the list; error `already_added`, *"This file is already in this topic."* **(my call)** |
+| Some files saved, some not | the sheet stays open with the failed files listed, each with its line; the saved ones are gone from the list | Title line: *"2 added. 1 couldn't be added."* **(my call)** |
+| All saved | the sheet closes; the little-text warning, if any, as a toast, as now | — |
+
+While listing: *"Looking in Canvas…"*. While importing: *"Adding 3 files…"*.
+
+### 16.6 Data and privacy
+
+- **N3 unchanged:** only extracted text ever goes to the question service. File names, course names, module names and Canvas IDs never do. **(decided)**
+- **What Cue keeps** (Settings) gains: *"When you import a file from Canvas, Cue downloads it, keeps its text and deletes the file."* **(decided)**
+- The Canvas token never leaves the Canvas origin (16.2).
+
+### 16.7 Mock Canvas
+
+`scripts/mock-canvas.mjs` gains the five requests above (Files, one file, modules with items, module items, download). It stays without dependencies. The sample files are built in the script, as tiny PDFs with real text:
+
+| File | Where | Note |
+| --- | --- | --- |
+| `Week 1 - Introduction.pdf` | Files, and module "Week 1" | |
+| `Week 3 - Design patterns.pdf` | only in module "Week 3" | not in the Files list |
+| `Final review.pdf` | Files | `locked_for_user: true`, so never listed by Cue |
+
+- One course has its Files tab hidden: Files answers `401 {"status":"unauthorized"}`, so only module files show there. **(decided: the three samples; my call: which course hides Files)**
+- **Downloads** go through `/files/:id/download?verifier=…` on the mock. It redirects with `302` to a second listener on another port (another origin, standing in for signed storage). That listener refuses any request that carries an `Authorization` header, so a leak shows up when testing on the phone.
+- A PPTX sample is added in slice (d), when Cue can read PPTX.
+
+### 16.8 Tests that must exist
+
+**Server:**
+- Files tab hidden (`401 unauthorized` and `403`) → the module files are still listed; an empty Files list → the same.
+- A token rejected on the Files list → `canvas_token_rejected`, not a silent fallback.
+- A file both in Files and a module is listed once, with the module name.
+- Locked, oversized and non-PDF/PPTX files are skipped.
+- A module without inline `items` is read through the module-items request.
+- A download redirected to another host carries no `Authorization` header. A redirect back to the Canvas origin after that carries none either. The first request to the Canvas origin does carry it. More than 5 redirects fail.
+- Bytes that aren't a PDF or PPTX are refused, and nothing is saved. A body past 25 MB is stopped even when `size` said less.
+- A file locked or grown past 25 MB between listing and import is refused with its message.
+- Importing the same file twice into a topic: `already_added` for that file. The same file under another topic: fine.
+- An import from another student's course: `404`, with no Canvas request made. A course added by hand: `400 not_canvas_course`.
+- An imported file becomes material with `source: "canvas"`, its Canvas file ID and `updated_at`, and the extracted text only. A scanned-style PDF gets the little-text warning.
+- Partial import: one good file and one locked file give one material and one error.
+- Replacing an imported file with an upload sets `source` back to `upload` and clears the Canvas columns.
+- Migration 6 upgrades a version-5 database, keeping existing material as `upload`.
+- `CANVAS_SCOPES` and `scripts/local-canvas.sh` still match (the existing script test, now seven scopes).
+- **N3 with imported material:** the question service request contains none of the file names, module names, course name or Canvas IDs.
+  - This test needs the Quiz Runner, so it's written in slice (b) task B1, with imported material in its fixture.
+  - Until then, a slice (a2) test checks that the text the Material Store gives for a quiz is the extracted text only.
+
+**App:**
+- The Import from Canvas button shows only for a Canvas course.
+- The list shows name, size and where found, newest first, and "Already added" rows can't be picked.
+- A sixth pick is disabled.
+- Several picks hide the note with its line, and one pick behaves like a chosen file.
+- Partial results keep the sheet open with each failed file's line.
+- Each error state above shows its text.
+- No screen suggests importing (the existing nudge check covers the new text).
+
+### 16.9 Build order inside (a2)
+
+1. **Server, Canvas:** adapter methods, `HttpCanvasClient` (with the token-only-to-Canvas download), fakes, `CanvasForbiddenError`, `CanvasReaderService` methods, scopes (server, `local-canvas.sh`, README).
+2. **Server, Material Store and API:** migration 6, `source` and Canvas columns, the list and import routes, `PATCH` with `canvasFileId`, tests.
+3. **Mock Canvas:** the five requests, sample PDFs, the storage listener, the hidden-Files course.
+4. **App:** the import list (a modal over the material sheet), selection, import, results, errors, What Cue keeps line, tests.
+
+Each step: tests, typecheck and lint pass, then a plain commit; `quiz-loop` is pushed, not `main`.
