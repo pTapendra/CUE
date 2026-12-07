@@ -11,6 +11,14 @@ const POINTS = [
     text: "When you connect Canvas, the access is encrypted on Cue's server. It is never kept on this phone.",
   },
   { title: 'Cue only reads Canvas', text: 'Cue brings in your courses, assignments and exams. It never changes anything in Canvas.' },
+  {
+    title: 'Your notes and slide text',
+    text: 'Cue keeps your notes and the text of your slide files, not the files themselves.',
+  },
+  {
+    title: 'Quizzes',
+    text: 'When you ask for a quiz, only the text of the material you selected is sent to the question service.',
+  },
   { title: 'Files from Canvas', text: 'When you import a file from Canvas, Cue downloads it, keeps its text and deletes the file.' },
   {
     title: 'You can remove it all',

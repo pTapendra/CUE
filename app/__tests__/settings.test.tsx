@@ -186,6 +186,8 @@ describe('Settings', () => {
     await flush();
     const shown = texts(root).join(' ');
     expect(shown).toContain('When you import a file from Canvas, Cue downloads it, keeps its text and deletes the file.');
+    expect(shown).toContain('Cue keeps your notes and the text of your slide files, not the files themselves.');
+    expect(shown).toContain('When you ask for a quiz, only the text of the material you selected is sent to the question service.');
     expect(shown).toContain('No name or email');
     expect(shown).toContain(
       "Cue never asks who you are. When you log in with Canvas, Cue keeps a scrambled code for your Canvas account, so it can find your schedule again. It can't turn that code back into your name.",
