@@ -1,7 +1,8 @@
 // The demo slide files, made from the text in seed/local-canvas-seed.yml, for
 // the mock Canvas (scripts/mock-canvas.mjs) and the local Canvas seed
-// (scripts/local-canvas-seed.sh). No dependencies: Node 22+ and the Ruby that
-// ships with macOS (only to read the YAML).
+// (scripts/local-canvas-seed.sh). Node 22+ reads the YAML with the yaml package
+// from server/node_modules (after npm ci in server), on macOS, Windows or Linux;
+// without it, with Ruby (which macOS includes).
 //
 //   node scripts/demo-files.mjs [seed.yml]
 //
@@ -10,7 +11,8 @@
 // the YAML it sends to Canvas.
 
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,14 +23,26 @@ export const FILES_MARKER = "--- # cue-seed-files";
 
 /** The seed YAML as plain objects. Exits if it can't be read. */
 export function readSeed(file) {
+  const yaml = serverYaml();
   try {
+    if (yaml) return yaml.parse(readFileSync(file, "utf8"));
     const json = execFileSync("ruby", ["-ryaml", "-rjson", "-e", "print JSON.generate(YAML.load_file(ARGV[0]))", file], {
       encoding: "utf8",
     });
     return JSON.parse(json);
   } catch (err) {
-    console.error(`Could not read ${file} (needs ruby, which macOS includes): ${err.message}`);
+    console.error(`Could not read ${file}: ${err.message}`);
+    if (!yaml) console.error("Run npm ci in the server folder first: it installs the yaml package this needs.");
     process.exit(1);
+  }
+}
+
+/** The yaml package installed in server/node_modules, or null before npm ci there. */
+function serverYaml() {
+  try {
+    return createRequire(join(dirname(fileURLToPath(import.meta.url)), "..", "server", "package.json"))("yaml");
+  } catch {
+    return null;
   }
 }
 

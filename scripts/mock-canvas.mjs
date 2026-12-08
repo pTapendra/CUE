@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A small fake Canvas for developing and testing Cue without installing the
-// real Canvas (which needs Docker and about 60 GB). No dependencies: Node 22+
-// and the Ruby that ships with macOS (only to read the seed YAML).
+// real Canvas (which needs Docker and about 60 GB). Node 22+, on macOS, Windows
+// or Linux; it reads the seed YAML with the yaml package, so run npm ci in the
+// server folder first (npm run mock-canvas there runs this).
 //
 //   node scripts/mock-canvas.mjs            # http://<this Mac's address>:4000
 //
@@ -33,6 +34,13 @@
 //   MOCK_CANVAS_CLIENT_ID      default cue-mock
 //   MOCK_CANVAS_CLIENT_SECRET  default cue-mock-secret
 //   MOCK_CANVAS_TOKEN_SECONDS  default 3600; make it small to test renewal
+//   MOCK_CANVAS_URL            the address phones and Cue use for it, when that
+//                              isn't the one they connect to (a tunnel's https
+//                              address); links it gives out use it
+//   MOCK_CANVAS_STORE_URL      the same for the file store (downloads redirect
+//                              there); default: the next port on the same host
+//
+// npm run tunnel (scripts/tunnel.mjs) sets the last two.
 
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
@@ -44,6 +52,13 @@ const CLIENT_ID = process.env.MOCK_CANVAS_CLIENT_ID ?? "cue-mock";
 const CLIENT_SECRET = process.env.MOCK_CANVAS_CLIENT_SECRET ?? "cue-mock-secret";
 const TOKEN_SECONDS = Number(process.env.MOCK_CANVAS_TOKEN_SECONDS ?? 3600);
 const OOB = "urn:ietf:wg:oauth:2.0:oob";
+const PUBLIC_URL = process.env.MOCK_CANVAS_URL?.trim().replace(/\/+$/, "") || null;
+const STORE_URL = process.env.MOCK_CANVAS_STORE_URL?.trim().replace(/\/+$/, "") || null;
+
+/** This mock's address as the caller should use it. */
+const baseOf = (req) => PUBLIC_URL ?? `http://${req.headers.host ?? `localhost:${PORT}`}`;
+/** The file store's address, for a download redirect. */
+const storeOf = (req) => STORE_URL ?? `http://${(req.headers.host ?? "localhost").replace(/:\d+$/, "")}:${PORT + 1}`;
 
 // --- demo data ---------------------------------------------------------------
 
@@ -200,7 +215,7 @@ function sendPage(req, res, url, rows) {
   const page = Math.max(Number(url.searchParams.get("page")) || 1, 1);
   const headers = {};
   if (page * perPage < rows.length) {
-    const next = new URL(url.pathname + url.search, `http://${req.headers.host}`);
+    const next = new URL(url.pathname + url.search, baseOf(req));
     next.searchParams.set("page", String(page + 1));
     headers.Link = `<${next}>; rel="next"`;
   }
@@ -318,7 +333,7 @@ const notFound = (res) => send(res, 404, { errors: [{ message: "The specified re
 
 /** A Canvas file object; a locked file has no download address. */
 function fileJson(req, f) {
-  const url = f.locked_for_user ? "" : `http://${req.headers.host}/files/${f.id}/download?download_frd=1&verifier=${f.verifier}`;
+  const url = f.locked_for_user ? "" : `${baseOf(req)}/files/${f.id}/download?download_frd=1&verifier=${f.verifier}`;
   const { id, display_name, filename, updated_at, locked_for_user } = f;
   return { id, display_name, filename, size: f.bytes.length, "content-type": f["content-type"], updated_at, locked_for_user, url };
 }
@@ -363,9 +378,8 @@ function handleDownload(req, res, url) {
   const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
   const student = studentForToken(token);
   if (url.searchParams.get("verifier") !== f.verifier && !(student && student.courseIds.includes(f.course))) return unauthorized(res);
-  const host = (req.headers.host ?? "localhost").replace(/:\d+$/, "");
   const sig = storeSignature(f);
-  return send(res, 302, "", { Location: `http://${host}:${PORT + 1}/blob/${f.id}/${encodeURIComponent(f.filename)}?sig=${sig}` });
+  return send(res, 302, "", { Location: `${storeOf(req)}/blob/${f.id}/${encodeURIComponent(f.filename)}?sig=${sig}` });
 }
 
 const storeKey = rand();
@@ -405,13 +419,14 @@ server.listen(PORT, "0.0.0.0", () => {
     .flat()
     .filter((i) => i && i.family === "IPv4" && !i.internal)
     .map((i) => i.address);
-  const address = addresses[0] ?? "localhost";
-  console.log(`Mock Canvas on http://${address}:${PORT} (dates count from today)\n`);
+  const address = PUBLIC_URL ?? `http://${addresses[0] ?? "localhost"}:${PORT}`;
+  console.log(`Mock Canvas on ${address} (dates count from today)\n`);
   console.log("For Log in with Canvas, put these in server/.env and restart Cue's server:");
-  console.log(`  CUE_CANVAS_URL=http://${address}:${PORT}`);
+  console.log(`  CUE_CANVAS_URL=${address}`);
   console.log(`  CUE_CANVAS_CLIENT_ID=${CLIENT_ID}`);
   console.log(`  CUE_CANVAS_CLIENT_SECRET=${CLIENT_SECRET}`);
-  console.log("  CUE_ALLOW_INSECURE_CANVAS=1\n");
+  if (address.startsWith("http:")) console.log("  CUE_ALLOW_INSECURE_CANVAS=1");
+  console.log("");
   console.log("To connect with a token instead, use the address above and a student's first name as the token:");
   console.log(`  ${data.students.map((s) => `${s.personalToken} (${s.name})`).join(", ")}\n`);
 });
