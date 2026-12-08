@@ -23,7 +23,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -217,4 +217,11 @@ async function main() {
   console.log(`${line}\n`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+/** Whether this file was run with node (not imported by a test). Windows paths may differ in case. */
+function runDirectly() {
+  if (!process.argv[1]) return false;
+  const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  return same(resolve(process.argv[1]), fileURLToPath(import.meta.url));
+}
+
+if (runDirectly()) main();

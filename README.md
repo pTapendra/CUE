@@ -117,7 +117,7 @@ The tunnel addresses change every time `npm run tunnel` starts. Type the new one
    cd app
    npx expo start --localhost
    ```
-   Press **a**: Expo Go opens the app on the phone, which finds the server at `http://localhost:3000`.
+   Press **a**: Expo Go opens the app on the phone. The app looks for the server at `http://127.0.0.1:3000` on the phone, which the cable forwards to the computer.
 
 iPhones can't use this route in Expo Go. Use a or b.
 

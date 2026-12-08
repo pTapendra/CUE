@@ -19,6 +19,7 @@
 //   ADB   the adb program, when it isn't on the PATH
 
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The ports to forward: Metro (the app itself), Cue's server, the mock Canvas and its file store. */
@@ -107,4 +108,11 @@ Done. Now:
      then press a to open it in Expo Go on the phone.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+/** Whether this file was run with node (not imported by a test). Windows paths may differ in case. */
+function runDirectly() {
+  if (!process.argv[1]) return false;
+  const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  return same(resolve(process.argv[1]), fileURLToPath(import.meta.url));
+}
+
+if (runDirectly()) main();
