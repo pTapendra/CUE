@@ -426,6 +426,10 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log(`  CUE_CANVAS_CLIENT_ID=${CLIENT_ID}`);
   console.log(`  CUE_CANVAS_CLIENT_SECRET=${CLIENT_SECRET}`);
   if (address.startsWith("http:")) console.log("  CUE_ALLOW_INSECURE_CANVAS=1");
+  if (!PUBLIC_URL && addresses.length > 1) {
+    console.log(`This computer has several addresses (${addresses.join(", ")}). Use the one on the phone's network`);
+    console.log("in CUE_CANVAS_URL: usually the Wi-Fi one, not a VPN's, Docker's or a virtual machine's.");
+  }
   console.log("");
   console.log("To connect with a token instead, use the address above and a student's first name as the token:");
   console.log(`  ${data.students.map((s) => `${s.personalToken} (${s.name})`).join(", ")}\n`);

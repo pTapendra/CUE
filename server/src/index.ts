@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import { AccountRepository } from "./accounts/AccountRepository.js";
 import { AccountService } from "./accounts/AccountService.js";
 import { createApp } from "./api/app.js";
@@ -68,4 +69,10 @@ const app = createApp({ accounts, canvasReader, schedule, planner, materials, qu
 
 app.listen(config.port, () => {
   console.log(`Cue server listening on http://localhost:${config.port}`);
+  // The addresses a phone on the same network can use (the app finds one by itself; these help when it doesn't).
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && i.family === "IPv4" && !i.internal)
+    .map((i) => `http://${i!.address}:${config.port}`);
+  if (lan.length > 0) console.log(`From a phone on the same network: ${lan.join("  or  ")}  (check: add /health)`);
 });
