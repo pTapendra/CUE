@@ -205,8 +205,10 @@ export function createApp(s: Services, opts: AppOptions = {}) {
   app.disable("x-powered-by");
   app.use(express.json({ limit: "200kb" }));
 
+  // The app checks this before anything else, and a person can open it in the phone's browser: `service` tells
+  // Cue's server apart from anything else answering on the port.
   app.get("/health", (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, service: "cue" });
   });
 
   // Creates an anonymous account for a newly installed app. No name or email.
