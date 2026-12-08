@@ -80,7 +80,7 @@ describe("the mock Canvas behind a tunnel", () => {
     return { base: `http://localhost:${port}`, printed };
   }
 
-  const get = (url: string) => fetch(url, { headers: { Authorization: "Bearer maya" }, redirect: "manual" });
+  const get = (url: string) => fetch(url, { headers: { Authorization: "Bearer maya-demo-token" }, redirect: "manual" });
 
   it("gives out its tunnel's addresses: file links, next pages and download redirects to the store's tunnel", async () => {
     const { base, printed } = await startMock({

@@ -103,8 +103,9 @@ function buildData(seed, start) {
   const students = seed.students.map((s, si) => ({
     id: 1 + si,
     name: s.name,
-    // Personal access token for "connect with a token": the first name in lowercase.
-    personalToken: s.name.split(" ")[0].toLowerCase(),
+    // Personal access token for "connect with a token": the first name in lowercase + "-demo-token"
+    // (Cue's token form needs at least 10 characters, so the first name alone is too short).
+    personalToken: `${s.name.split(" ")[0].toLowerCase()}-demo-token`,
     courseIds: courses.filter((c) => s.courses.includes(c.course_code)).map((c) => c.id),
   }));
   return { courses, students };
@@ -431,6 +432,6 @@ server.listen(PORT, "0.0.0.0", () => {
     console.log("in CUE_CANVAS_URL: usually the Wi-Fi one, not a VPN's, Docker's or a virtual machine's.");
   }
   console.log("");
-  console.log("To connect with a token instead, use the address above and a student's first name as the token:");
+  console.log("To connect with a token instead, use the address above and one of these tokens:");
   console.log(`  ${data.students.map((s) => `${s.personalToken} (${s.name})`).join(", ")}\n`);
 });
