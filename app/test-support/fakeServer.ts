@@ -350,6 +350,7 @@ export function fakeServer() {
   }
 
   const routes: Record<string, Handler> = {
+    'GET /health': () => ({ status: 200, body: { ok: true, service: 'cue' } }),
     // Each new account gets its own token: device-1, then device-2 after "Delete all my data".
     'POST /api/devices': () =>
       state.devicesFail

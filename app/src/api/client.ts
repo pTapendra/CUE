@@ -1,3 +1,4 @@
+import { checkServer, type ServerProblem } from '../serverAddress';
 import type {
   AnswerMarked,
   CanvasFile,
@@ -115,12 +116,37 @@ export class ApiClient {
   private loading: { generation: number; done: Promise<void> } | null = null;
   private readonly changeListeners = new Set<(change: ApiChange) => void>();
 
+  /** The address worked out for this phone (see config.ts); `useServer` can replace it. */
+  readonly automaticUrl: string;
+  private baseUrl: string;
+
   constructor(
-    private readonly baseUrl: string,
+    baseUrl: string,
     /** Where the device token is kept; the app keeps its small preferences there too (see prefs.ts). */
     readonly store: TokenStore,
     private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+  ) {
+    this.automaticUrl = this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  /** The Cue server this client talks to now. */
+  get serverUrl(): string {
+    return this.baseUrl;
+  }
+
+  /**
+   * Talks to `url` from now on, or to the automatic address again with null. The device token stays: it still works
+   * on the same server reached another way (Wi-Fi, a tunnel or a cable), and another server answers 401, which
+   * starts a new account there (see `send`).
+   */
+  useServer(url: string | null): void {
+    this.baseUrl = url ?? this.automaticUrl;
+  }
+
+  /** Whether Cue's server answers at `url` (the current one by default); null means it does. */
+  checkServer(url: string = this.baseUrl): Promise<ServerProblem | null> {
+    return checkServer(url, this.fetchImpl);
+  }
 
   /**
    * Loads the device token, creating an anonymous account on first launch. Callers at the same time share

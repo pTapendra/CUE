@@ -16,8 +16,9 @@ import { hoursText, studyTimesSummary } from '../../viewmodels/useStudyTimes';
 import { useSync } from '../../viewmodels/useSync';
 import { CanvasLoginSheet } from '../CanvasLoginScreen';
 import { RemindersSection } from './RemindersSection';
+import { ServerSection } from './ServerSection';
 
-/** Settings, a full-screen modal opened from the profile icon on every page: Canvas, the study plan, reminders, privacy and the version. */
+/** Settings, a full-screen modal opened from the profile icon on every page: Canvas, the study plan, reminders, privacy, the server address and the version. */
 export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
   const api = useApi();
   const { colors } = useTokens();
@@ -185,6 +186,11 @@ export function SettingsScreen({ navigation }: RootScreenProps<'Settings'>) {
             </Group>
           </>
         ) : null}
+
+        <SectionHeader title="Cue server" />
+        <Group>
+          <ServerSection />
+        </Group>
 
         <SectionHeader title="About" />
         <Group>

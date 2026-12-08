@@ -125,7 +125,7 @@ describe('first launch', () => {
 
     await act(async () => release(false));
     await flush();
-    expect(texts(root)).toContain('Cannot reach the Cue server. Check your connection and try again.');
+    expect(texts(root)).toEqual(expect.arrayContaining(['Cannot reach the Cue server', 'Tried: http://cue.test']));
 
     reply = Promise.resolve(true);
     await press(root, 'Try again');

@@ -18,3 +18,9 @@ export function serverUrl(
 }
 
 export const SERVER_URL = serverUrl();
+
+/** Whether Expo serves the app through a tunnel (`expo start --tunnel`): its host is then no use for the server. */
+export function isExpoTunnel(hostUri: string | undefined = Constants.expoConfig?.hostUri): boolean {
+  const host = hostUri?.split(':')[0] ?? '';
+  return /\.exp\.direct$/i.test(host) || /ngrok/i.test(host);
+}
