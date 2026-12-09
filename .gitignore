@@ -6,5 +6,4 @@ dist/
 .env
 .DS_Store
 .superpowers/
-/seed/local-canvas-accounts.csv
 .vitest/
