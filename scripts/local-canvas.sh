@@ -45,19 +45,62 @@ ask_value() {
   printf '%s\n' "$answer"
 }
 
-# Like ask_value, but keeps asking until the answer is a full path, so a folder
-# never ends up relative to wherever the script happened to be run from.
+# Prints, in one line, why <dir> can't hold Canvas, and fails; prints nothing
+# when it can: a folder that is writable, or one that doesn't exist yet under
+# a writable folder, so setup can create it. Only macOS makes folders directly
+# in <volumes_dir> (one per attached drive or disk image), so a new one there
+# names a drive that isn't attached.
+folder_problem() { # dir [volumes_dir]
+  local dir="$1" volumes="${2:-/Volumes}" parent drive
+  if [ -e "$dir" ]; then
+    if [ ! -d "$dir" ]; then
+      printf '%s is a file, not a folder.\n' "$dir"
+      return 1
+    fi
+    if [ ! -w "$dir" ]; then
+      printf "You can't write to %s.\n" "$dir"
+      return 1
+    fi
+    return 0
+  fi
+  parent="$dir"
+  while [ ! -e "$parent" ]; do parent="$(dirname "$parent")"; done
+  if [ "$parent" = "$volumes" ]; then
+    drive="${dir#"$volumes"/}"
+    drive="${drive%%/*}"
+    printf "%s/%s isn't an attached drive. Only attached drives and disk images appear in %s: choose a folder on one of them, or in your home folder.\n" \
+      "$volumes" "$drive" "$volumes"
+    return 1
+  fi
+  if [ ! -d "$parent" ] || [ ! -w "$parent" ]; then
+    printf "You can't create folders in %s.\n" "$parent"
+    return 1
+  fi
+  return 0
+}
+
+# Like ask_value, but asks again until the answer is a full path to a folder
+# Canvas can use (see folder_problem), so a folder never ends up relative to
+# wherever the script was run from, or fails only after the questions. Gives
+# up after three unusable answers, so a bad default with no more input to read
+# can't ask forever.
 ask_folder() { # question default
-  local answer
-  while :; do
+  local answer problem tries=0
+  while [ "$tries" -lt 3 ]; do
     answer="$(ask_value "$1" "$2")"
-    case "$answer" in /*)
-      printf '%s\n' "$answer"
-      return 0
-      ;;
+    case "$answer" in
+      /*)
+        if problem="$(folder_problem "$answer")"; then
+          printf '%s\n' "$answer"
+          return 0
+        fi
+        say "$problem" >&2
+        ;;
+      *) say "Please enter a full path, like $2 or ~/canvas-lms." >&2 ;;
     esac
-    say "Please enter a full path, like $2 or ~/canvas-lms." >&2
+    tries=$((tries + 1))
   done
+  return 1
 }
 
 wait_for_enter() { # message
@@ -776,7 +819,8 @@ cmd_setup() {
     ask_yes_no "Continue anyway?" || exit 1
   fi
 
-  DIR="$(ask_folder "Where should Canvas go?" "$DIR")"
+  DIR="$(ask_folder "Where should Canvas go?" "$DIR")" ||
+    die "Choose a folder you can write to, then run setup again."
   [ -n "$IMAGE" ] || IMAGE="$(disk_image_for "$DIR")"
 
   if canvas_installed "$DIR"; then

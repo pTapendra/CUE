@@ -664,10 +664,70 @@ test_ngrok_compose_header_explains_the_undo() {
 
 test_ask_folder_wants_a_full_path() {
   local got
-  got="$(printf 'canvas-lms\n/abs/canvas-lms\n' | ask_folder "Where?" "$HOME/canvas-lms" 2>"$T/err")"
-  assert_eq "second answer" "/abs/canvas-lms" "$got"
+  got="$(printf 'canvas-lms\n%s\n' "$T/abs/canvas-lms" | ask_folder "Where?" "$HOME/canvas-lms" 2>"$T/err")"
+  assert_eq "second answer" "$T/abs/canvas-lms" "$got"
   assert_contains "explains" "full path" "$(cat "$T/err")"
   assert_eq "default" "$HOME/canvas-lms" "$(ask_folder "Where?" "$HOME/canvas-lms" </dev/null 2>/dev/null)"
+}
+
+test_folder_problem_accepts_folders_it_can_use() {
+  mkdir -p "$T/existing" "$T/V/Attached" "$T/with space"
+  assert_true "existing folder" folder_problem "$T/existing" "$T/V"
+  assert_eq "says nothing" "" "$(folder_problem "$T/existing" "$T/V")"
+  assert_true "new folder it can create" folder_problem "$T/existing/new/canvas-lms" "$T/V"
+  assert_true "on an attached drive" folder_problem "$T/V/Attached/canvas-lms" "$T/V"
+  assert_true "with a space" folder_problem "$T/with space/canvas-lms" "$T/V"
+}
+
+test_folder_problem_says_why_a_folder_cant_be_used() {
+  mkdir -p "$T/V" "$T/ro"
+  chmod 555 "$T/V" "$T/ro"
+  touch "$T/file"
+  assert_eq "not an attached drive" \
+    "$T/V/Gone isn't an attached drive. Only attached drives and disk images appear in $T/V: choose a folder on one of them, or in your home folder." \
+    "$(folder_problem "$T/V/Gone/canvas-lms" "$T/V")"
+  assert_eq "read-only parent" "You can't create folders in $T/ro." "$(folder_problem "$T/ro/canvas-lms" "$T/V")"
+  assert_eq "read-only folder" "You can't write to $T/ro." "$(folder_problem "$T/ro" "$T/V")"
+  assert_eq "a file" "$T/file is a file, not a folder." "$(folder_problem "$T/file" "$T/V")"
+  assert_eq "under a file" "You can't create folders in $T/file." "$(folder_problem "$T/file/canvas-lms" "$T/V")"
+  assert_false "status" folder_problem "$T/ro/canvas-lms" "$T/V"
+}
+
+test_ask_folder_asks_again_with_the_reason() {
+  local got
+  mkdir "$T/ro"
+  chmod 555 "$T/ro"
+  got="$(printf '%s\n%s\n' "$T/ro/canvas-lms" "$T/ok/canvas-lms" | ask_folder "Where?" "$HOME/canvas-lms" 2>"$T/err")"
+  assert_eq "second answer" "$T/ok/canvas-lms" "$got"
+  assert_contains "says why" "You can't create folders in $T/ro." "$(cat "$T/err")"
+}
+
+test_ask_folder_gives_up_after_three_unusable_answers() {
+  mkdir "$T/ro"
+  chmod 555 "$T/ro"
+  printf '%s\n' "$T/ro/a" "relative" "$T/ro/c" "$T/ok" | ask_folder "Where?" "$HOME/canvas-lms" >"$T/out" 2>/dev/null
+  assert_eq "status" "1" "$?"
+  assert_eq "nothing chosen" "" "$(cat "$T/out")"
+  # An unusable default with no input left must not loop forever.
+  ask_folder "Where?" "$T/ro/canvas-lms" </dev/null >/dev/null 2>&1
+  assert_eq "default at end of input" "1" "$?"
+}
+
+test_setup_stops_at_an_unusable_folder_before_downloading() {
+  export CUE_LOCAL_CANVAS_SETTINGS="$T/none.conf"
+  DOCKER_APP="$T"
+  stub brew 'exit 0'
+  stub git 'echo "$*" >>"$T/git.log"; exit 0'
+  stub ngrok 'exit 0'
+  stub docker 'exit 0'
+  stub open 'exit 0'
+  mkdir "$T/ro"
+  chmod 555 "$T/ro"
+  (cmd_setup) < <(printf '%s\n' "$T/ro/a" "$T/ro/b" "$T/ro/c") >"$T/out" 2>&1
+  assert_eq "status" "1" "$?"
+  assert_contains "says why" "You can't create folders in $T/ro." "$(cat "$T/out")"
+  case "$(cat "$T/out")" in *"Start now?"*) assert_eq "stopped before Start now?" "stopped" "asked" ;; esac
+  case "$(cat "$T/git.log" 2>/dev/null)" in *fetch* | *init*) assert_eq "nothing downloaded" "none" "git ran" ;; esac
 }
 
 test_fetch_canvas_leaves_another_checkout_alone() {
