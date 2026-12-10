@@ -4,6 +4,8 @@ Cue is a study app for university students who use Canvas. It plans the work, te
 
 The repository has two parts: `server/` (Node.js, Express, SQLite) and `app/` (React Native with Expo).
 
+**Changing the code?** Read [DEVELOPING.md](DEVELOPING.md). It maps the design to the code, shows how a request travels through it, and walks through adding an endpoint and changing a rule.
+
 ## Requirements
 
 - Node.js 22 or later
