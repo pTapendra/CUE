@@ -981,10 +981,6 @@ test_seed_accounts_file_can_be_moved_for_tests() {
   assert_eq "path" "$T/elsewhere.csv" "$(seed_accounts_file)"
 }
 
-test_seed_accounts_file_is_kept_out_of_git() {
-  assert_true "git-ignored" git -C "$HERE/.." check-ignore -q seed/local-canvas-accounts.csv
-}
-
 test_mac_time_zone_reads_the_macs_zone() {
   stub readlink 'echo /var/db/timezone/zoneinfo/America/Chicago'
   assert_eq "zone" "America/Chicago" "$(mac_time_zone)"

@@ -9,8 +9,8 @@
 #   scripts/local-canvas-seed.sh
 #
 # Every account's login and password go into seed/local-canvas-accounts.csv in
-# the project folder (git-ignored), readable by this user only. The data is in
-# seed/local-canvas-seed.yml; local-canvas-seed.rb loads it into Canvas.
+# the project folder, committed so teammates have the demo logins. The data is
+# in seed/local-canvas-seed.yml; local-canvas-seed.rb loads it into Canvas.
 #
 # Like local-canvas.sh, the functions below run nothing when this file is
 # sourced (the tests in local-canvas.test.sh do that); only running the file

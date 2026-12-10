@@ -2,9 +2,12 @@ role,name,email,password,canvas_user_id,courses
 teacher,Elena Marsh,elena.marsh@faculty.cue.demo,elena-cue2026,2,CS 4350
 teacher,David Okafor,david.okafor@faculty.cue.demo,david-cue2026,3,CS 4513
 teacher,Priya Raman,priya.raman@faculty.cue.demo,priya-cue2026,4,STAT 3303
-student,Maya Thompson,maya.thompson@students.cue.demo,maya-cue2026,5,CS 4350; CS 4513; STAT 3303
-student,Liam Novak,liam.novak@students.cue.demo,liam-cue2026,6,CS 4350; CS 4513
-student,Aisha Bello,aisha.bello@students.cue.demo,aisha-cue2026,7,CS 4350; STAT 3303
-student,Diego Alvarez,diego.alvarez@students.cue.demo,diego-cue2026,8,CS 4513; STAT 3303
-student,Hannah Schmidt,hannah.schmidt@students.cue.demo,hannah-cue2026,9,CS 4350; CS 4513; STAT 3303
-student,Wei Chen,wei.chen@students.cue.demo,wei-cue2026,10,CS 4350; STAT 3303
+teacher,Hiroshi Tanaka,hiroshi.tanaka@faculty.cue.demo,hiroshi-cue2026,12,CS 3113
+teacher,Sarah Lindqvist,sarah.lindqvist@faculty.cue.demo,sarah-cue2026,13,MATH 3333
+student,Maya Thompson,maya.thompson@students.cue.demo,maya-cue2026,5,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Liam Novak,liam.novak@students.cue.demo,liam-cue2026,6,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Aisha Bello,aisha.bello@students.cue.demo,aisha-cue2026,7,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Diego Alvarez,diego.alvarez@students.cue.demo,diego-cue2026,8,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Hannah Schmidt,hannah.schmidt@students.cue.demo,hannah-cue2026,9,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Wei Chen,wei.chen@students.cue.demo,wei-cue2026,10,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
+student,Sofia Ramirez,sofia.ramirez@students.cue.demo,sofia-cue2026,14,CS 4350; CS 4513; STAT 3303; CS 3113; MATH 3333
