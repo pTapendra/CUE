@@ -32,6 +32,7 @@ module CueDemoSeed
   PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   ZONE = ActiveSupport::TimeZone[ENV["CUE_SEED_TZ"].to_s] || ActiveSupport::TimeZone["UTC"]
   TODAY = ZONE.today
+  WEEKDAYS = %w[Mon Tue Wed Thu Fri Sat Sun].freeze
 
   module_function
 
@@ -58,7 +59,7 @@ module CueDemoSeed
       course_data.each do |c|
         course = courses.fetch(c[:code])
         c[:assignments].each { |a| seed_assignment(course, a) }
-        seed_quiz(course, c[:quiz], data.fetch(:quiz_question_points))
+        c[:quizzes].each { |q| seed_quiz(course, q, data.fetch(:quiz_question_points)) }
         c[:events].each { |e| seed_event(course, e) }
         seed_files(course, c, blobs)
       end
@@ -89,6 +90,14 @@ module CueDemoSeed
 
   def day_at(offset, hour, minute)
     day_start(offset).change(hour: hour, min: minute)
+  end
+
+  # An event's day, in days from today: its day, or for a class dated by week
+  # and weekday, that weekday in the week <week> weeks after this one (weeks
+  # run Monday to Sunday). demo-files.mjs's eventDay follows the same rule.
+  def event_day(data)
+    return data[:day] unless data[:week]
+    -(TODAY.cwday - 1) + data[:week] * 7 + WEEKDAYS.index(data[:weekday])
   end
 
   # "16:30" -> [16, 30]
@@ -217,15 +226,16 @@ module CueDemoSeed
   def seed_event(course, data)
     event = course.calendar_events.active.find_by(title: data[:title]) || course.calendar_events.build(title: data[:title])
     event.time_zone_edited = ZONE.name
+    day = event_day(data)
     if data[:all_day]
       event.all_day = true
-      event.all_day_date = TODAY + data[:day]
-      event.start_at = event.end_at = day_start(data[:day])
+      event.all_day_date = TODAY + day
+      event.start_at = event.end_at = day_start(day)
     else
       event.all_day = false
       event.all_day_date = nil
-      event.start_at = day_at(data[:day], *hour_and_minute(data[:from]))
-      event.end_at = day_at(data[:day], *hour_and_minute(data[:to]))
+      event.start_at = day_at(day, *hour_and_minute(data[:from]))
+      event.end_at = day_at(day, *hour_and_minute(data[:to]))
     end
     event.workflow_state = "active"
     event.save_without_broadcasting!

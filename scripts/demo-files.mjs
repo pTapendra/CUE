@@ -19,6 +19,20 @@ export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presenta
 /** Separates the YAML from the files on the seed's stdin. */
 export const FILES_MARKER = "--- # cue-seed-files";
 
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/**
+ * The day of a seed event, in whole days from `today`: its `day`, or for a class
+ * dated by `week` and `weekday`, that weekday in the week `week` weeks after
+ * the one holding `today` (weeks run Monday to Sunday). local-canvas-seed.rb's
+ * event_day follows the same rule.
+ */
+export function eventDay(event, today) {
+  if (event.week == null) return event.day;
+  const toMonday = -((today.getDay() + 6) % 7);
+  return toMonday + event.week * 7 + WEEKDAYS.indexOf(event.weekday);
+}
+
 /** The seed YAML as plain objects. Exits if it can't be read. */
 export function readSeed(file) {
   try {

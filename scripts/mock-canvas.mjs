@@ -37,7 +37,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
-import { fileBytes, fileType, readSeed, SEED_FILE } from "./demo-files.mjs";
+import { eventDay, fileBytes, fileType, readSeed, SEED_FILE } from "./demo-files.mjs";
 
 const PORT = Number(process.env.MOCK_CANVAS_PORT ?? 4000);
 const CLIENT_ID = process.env.MOCK_CANVAS_CLIENT_ID ?? "cue-mock";
@@ -64,24 +64,27 @@ function buildData(seed, start) {
       submission_types: [a.submission],
       course_id: id,
     }));
-    if (c.quiz) {
+    (c.quizzes ?? []).forEach((q, qi) => {
       assignments.push({
-        id: id * 1000 + 900,
-        name: c.quiz.title,
-        due_at: c.quiz.due_day == null ? null : dayAt(start, c.quiz.due_day, "23:59"),
-        points_possible: (c.quiz.questions?.length ?? 0) * (seed.quiz_question_points ?? 1),
+        id: id * 1000 + 900 + qi,
+        name: q.title,
+        due_at: q.due_day == null ? null : dayAt(start, q.due_day, "23:59"),
+        points_possible: (q.questions?.length ?? 0) * (seed.quiz_question_points ?? 1),
         submission_types: ["online_quiz"],
         course_id: id,
       });
-    }
-    const events = (c.events ?? []).map((e, ei) => ({
-      id: id * 1000 + 500 + ei,
-      title: e.title,
-      context_code: `course_${id}`,
-      all_day: e.all_day === true,
-      start_at: e.all_day ? dayAt(start, e.day, "00:00") : dayAt(start, e.day, e.from),
-      end_at: e.all_day ? dayAt(start, e.day, "00:00") : dayAt(start, e.day, e.to),
-    }));
+    });
+    const events = (c.events ?? []).map((e, ei) => {
+      const day = eventDay(e, start);
+      return {
+        id: id * 1000 + 500 + ei,
+        title: e.title,
+        context_code: `course_${id}`,
+        all_day: e.all_day === true,
+        start_at: e.all_day ? dayAt(start, day, "00:00") : dayAt(start, day, e.from),
+        end_at: e.all_day ? dayAt(start, day, "00:00") : dayAt(start, day, e.to),
+      };
+    });
     assignments.sort((a, b) => (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
     return { id, name: c.name, course_code: c.code, assignments, events };
   });

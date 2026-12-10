@@ -1157,6 +1157,24 @@ test_seed_loader_has_the_rules_but_no_data() {
   assert_false "never uses the word" grep -qi 'spr[i]nt' "$HERE/local-canvas-seed.rb"
 }
 
+# A class dated by week and weekday counts from the Monday of the week the seed
+# runs in (Monday to Sunday), so it lands on its weekday whatever day that is.
+# 2026-12-09 is a Wednesday and 2026-12-13 a Sunday.
+test_event_day_counts_from_the_monday_of_the_seed_week() {
+  local got
+  got="$(node --input-type=module -e '
+    import { eventDay } from "'"$HERE"'/demo-files.mjs";
+    const wed = new Date(2026, 11, 9), sun = new Date(2026, 11, 13);
+    console.log([
+      eventDay({ week: 0, weekday: "Mon" }, wed),
+      eventDay({ week: 1, weekday: "Fri" }, wed),
+      eventDay({ week: -1, weekday: "Tue" }, wed),
+      eventDay({ week: 0, weekday: "Mon" }, sun),
+      eventDay({ day: 3 }, wed),
+    ].join(" "));' 2>&1)"
+  assert_eq "days" "-2 9 -8 -6 3" "$got"
+}
+
 # Loads seed/local-canvas-seed.yml the way the loader does (plain YAML, no
 # Ruby objects) and checks its shape, including the YAML traps: an unquoted
 # 16:00 is a number, and so is an unquoted answer like 0.2.
@@ -1185,11 +1203,14 @@ test_seed_data_is_plain_yaml_with_the_demo_semester() {
         errors << "#{x["title"]} points" unless x["points"].is_a?(Integer)
         errors << "#{x["title"]} submission" unless x["submission"].is_a?(String)
       end
-      q = c["quiz"]
-      errors << "#{c["code"]} quiz due" unless q["due_day"].is_a?(Integer)
-      q["questions"].each do |x|
-        answers = [x["question"], x["right"], *x["wrong"]]
-        errors << "#{c["code"]} answers must be text" unless answers.all? { |v| v.is_a?(String) } && x["wrong"].size == 3
+      quizzes = c["quizzes"]
+      errors << "#{c["code"]} quizzes list" unless quizzes.is_a?(Array) && !quizzes.empty?
+      (quizzes || []).each do |q|
+        errors << "#{q["title"]} quiz due" unless q["due_day"].is_a?(Integer)
+        q["questions"].each do |x|
+          answers = [x["question"], x["right"], *x["wrong"]]
+          errors << "#{c["code"]} answers must be text" unless answers.all? { |v| v.is_a?(String) } && x["wrong"].size == 3
+        end
       end
       c["events"].each do |e|
         times = e.values_at("from", "to").compact
