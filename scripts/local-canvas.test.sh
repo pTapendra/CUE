@@ -1192,9 +1192,13 @@ test_seed_data_is_plain_yaml_with_the_demo_semester() {
     errors << "question points" unless d["quiz_question_points"].is_a?(Integer)
     t = d["term"]
     errors << "term days" unless t["starts_day"] == -42 && t["ends_day"] == 70
+    # The words Cue reads as an exam; only exams may use them.
+    exam_word = /\b(exam|midterm|mid-term|final|test)\b/i
     courses = d["courses"]
-    errors << "3 courses" unless courses.size == 3
+    errors << "5 courses" unless courses.size == 5
     codes = courses.map { |c| c["code"] }
+    errors << "teachers" unless courses.map { |c| c["teacher"] }.uniq.size == courses.size
+    classes = []
     courses.each do |c|
       %w[code name teacher].each { |k| errors << "#{c["code"]} #{k}" unless c[k].is_a?(String) }
       c["assignments"].each do |x|
@@ -1204,9 +1208,10 @@ test_seed_data_is_plain_yaml_with_the_demo_semester() {
         errors << "#{x["title"]} submission" unless x["submission"].is_a?(String)
       end
       quizzes = c["quizzes"]
-      errors << "#{c["code"]} quizzes list" unless quizzes.is_a?(Array) && !quizzes.empty?
+      errors << "#{c["code"]} quizzes" unless quizzes.is_a?(Array) && quizzes.size.between?(2, 3)
       (quizzes || []).each do |q|
         errors << "#{q["title"]} quiz due" unless q["due_day"].is_a?(Integer)
+        errors << "#{q["title"]} exam word" if q["title"] =~ exam_word
         q["questions"].each do |x|
           answers = [x["question"], x["right"], *x["wrong"]]
           errors << "#{c["code"]} answers must be text" unless answers.all? { |v| v.is_a?(String) } && x["wrong"].size == 3
@@ -1217,11 +1222,31 @@ test_seed_data_is_plain_yaml_with_the_demo_semester() {
         errors << "#{e["title"]} times must be HH:MM text" unless times.all? { |v| v.is_a?(String) && v =~ /\A\d\d:\d\d\z/ }
         errors << "#{e["title"]} needs from and to, or all_day" unless e["all_day"] == true || times.size == 2
       end
+      titles = c["assignments"].map { |x| x["title"] } + c["events"].map { |e| e["title"] }
+      errors << "#{c["code"]} midterm" unless titles.any? { |t| t =~ /\bmidterm\b/i }
+      errors << "#{c["code"]} final" unless titles.any? { |t| t =~ /\bfinal\b/i }
+      # Classes: titles starting Lecture or Lab, dated by week and weekday.
+      meetings = c["events"].select { |e| e["title"] =~ /\A(Lecture|Lab)\b/ }
+      errors << "#{c["code"]} class meetings" unless meetings.size.between?(5, 10)
+      meetings.each do |e|
+        dated = e["week"].is_a?(Integer) && e["week"].between?(-1, 2) && %w[Mon Tue Wed Thu Fri].include?(e["weekday"]) && !e.key?("day")
+        errors << "#{e["title"]} class time" unless dated && e["from"].is_a?(String) && e["to"].is_a?(String) && e["from"] < e["to"]
+        errors << "#{e["title"]} exam word" if e["title"] =~ exam_word
+        classes << e
+      end
+      files = c["files"] || []
+      errors << "#{c["code"]} pdf" unless files.any? { |f| f["pages"] && f["name"].end_with?(".pdf") }
+      errors << "#{c["code"]} pptx" unless files.any? { |f| f["slides"] && f["name"].end_with?(".pptx") }
+    end
+    # Every student takes every course, so no two classes may overlap.
+    classes.combination(2).each do |a, b|
+      next unless a["week"] == b["week"] && a["weekday"] == b["weekday"]
+      errors << "#{a["title"]} overlaps #{b["title"]}" if a["from"] < b["to"] && b["from"] < a["to"]
     end
     errors << "an exam with no date" unless courses.any? { |c| c["assignments"].any? { |x| x["due_day"].nil? } }
     students = d["students"]
-    errors << "6 students" unless students.size == 6
-    students.each { |st| errors << "#{st["name"]} courses" unless (st["courses"] - codes).empty? && st["courses"].size.between?(2, 3) }
+    errors << "7 students" unless students.size == 7
+    students.each { |st| errors << "#{st["name"]} courses" unless st["courses"].sort == codes.sort }
     puts errors.empty? ? "ok" : errors.join("; ")
   ' "$data" 2>&1)"
   assert_eq "data checks" "ok" "$out"

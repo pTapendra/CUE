@@ -50,6 +50,7 @@ courses:
       - { title: "Project Milestone 2: Design Review", due_day: 24, points: 75, submission: "online_upload" }
       - { title: "Homework 3: Unit Testing", due_day: 38, points: 25, submission: "online_upload" }
       - { title: "Project Milestone 3: Release", due_day: 66, points: 150, submission: "online_upload" }
+      - { title: "Final Exam", due_day: 68, points: 150, submission: "on_paper" }
     quizzes:
       - title: "Quiz 1: Version Control"
         due_day: 3
@@ -63,8 +64,41 @@ courses:
           - question: "Which file tells Git which files to leave untracked?"
             right: ".gitignore"
             wrong: [".gitconfig", "README.md", ".gitattributes"]
+      - title: "Quiz 2: Design Patterns"
+        due_day: 17
+        questions:
+          - question: "Which pattern tells a list of subscribers when a subject's state changes?"
+            right: "Observer"
+            wrong: ["Adapter", "Singleton", "Factory Method"]
+          - question: "Which pattern converts the interface of a class into the one its clients expect?"
+            right: "Adapter"
+            wrong: ["Observer", "Strategy", "Decorator"]
+          - question: "Which pattern puts each algorithm in its own class behind one interface?"
+            right: "Strategy"
+            wrong: ["Adapter", "Observer", "Builder"]
+      - title: "Quiz 3: Software Quality"
+        due_day: 31
+        questions:
+          - question: "What does a unit test check?"
+            right: "One small part of a program on its own"
+            wrong: ["The whole system with its database", "How fast the server answers", "Whether the code is formatted"]
+          - question: "What does a mock or a fake stand in for?"
+            right: "An outside service, such as Canvas"
+            wrong: ["The code being checked", "The test runner", "The compiler"]
+          - question: "Which kind of check runs several parts together, such as the server and its database?"
+            right: "An integration test"
+            wrong: ["A unit test", "A code review", "A linter"]
     events:
       - { title: "Review session (Room 115)", day: 27, from: "16:00", to: "17:30" }
+      - { title: "Lecture 13: Requirements review (Room 115)", week: -1, weekday: "Mon", from: "10:00", to: "11:15" }
+      - { title: "Lecture 14: UML class diagrams (Room 115)", week: -1, weekday: "Wed", from: "10:00", to: "11:15" }
+      - { title: "Lab 6: Writing user stories (Lab A)", week: -1, weekday: "Fri", from: "13:00", to: "14:50" }
+      - { title: "Lecture 15: Design patterns (Room 115)", week: 0, weekday: "Mon", from: "10:00", to: "11:15" }
+      - { title: "Lecture 16: Observer and Strategy (Room 115)", week: 0, weekday: "Wed", from: "10:00", to: "11:15" }
+      - { title: "Lab 7: Refactoring to a pattern (Lab A)", week: 0, weekday: "Fri", from: "13:00", to: "14:50" }
+      - { title: "Lecture 17: Unit testing (Room 115)", week: 1, weekday: "Mon", from: "10:00", to: "11:15" }
+      - { title: "Lecture 18: Code review (Room 115)", week: 1, weekday: "Wed", from: "10:00", to: "11:15" }
+      - { title: "Lab 8: Writing unit tests with mocks (Lab A)", week: 1, weekday: "Fri", from: "13:00", to: "14:50" }
     files:
       - name: "Week 1 - Introduction.pdf"
         days_ago: 30
@@ -116,8 +150,41 @@ courses:
           - question: "Which constraint stops a column from holding the same value twice?"
             right: "UNIQUE"
             wrong: ["NOT NULL", "DEFAULT", "CHECK"]
+      - title: "Quiz 2: Normalization"
+        due_day: 9
+        questions:
+          - question: "First normal form requires each column to hold..."
+            right: "a single value"
+            wrong: ["a foreign key", "a unique value", "no null values"]
+          - question: "Second normal form removes partial dependencies on..."
+            right: "a composite key"
+            wrong: ["a foreign key", "an index", "a view"]
+          - question: "Third normal form removes which kind of dependency?"
+            right: "Transitive dependencies"
+            wrong: ["Partial dependencies", "Multivalued dependencies", "Dependencies on the whole key"]
+      - title: "Quiz 3: Indexing"
+        due_day: 23
+        questions:
+          - question: "Which data structure do most relational databases use for indexes?"
+            right: "B+ tree"
+            wrong: ["Linked list", "Stack", "Binary heap"]
+          - question: "What does an index mainly speed up?"
+            right: "Finding rows by a column's value"
+            wrong: ["Inserting rows", "Dropping tables", "Backing up the database"]
+          - question: "What is a cost of adding an index?"
+            right: "Slower inserts and updates, and more storage"
+            wrong: ["Slower lookups on that column", "Losing the primary key", "Duplicate rows"]
     events:
       - { title: "Final exam (Room 210)", day: 62, from: "10:00", to: "12:00" }
+      - { title: "Lecture 13: Functional dependencies (Room 210)", week: -1, weekday: "Tue", from: "09:00", to: "10:15" }
+      - { title: "Lab 6: Writing joins (Lab B)", week: -1, weekday: "Wed", from: "15:00", to: "16:50" }
+      - { title: "Lecture 14: Normal forms (Room 210)", week: -1, weekday: "Thu", from: "09:00", to: "10:15" }
+      - { title: "Lecture 15: Indexes and B+ trees (Room 210)", week: 0, weekday: "Tue", from: "09:00", to: "10:15" }
+      - { title: "Lab 7: Creating indexes (Lab B)", week: 0, weekday: "Wed", from: "15:00", to: "16:50" }
+      - { title: "Lecture 16: Query plans (Room 210)", week: 0, weekday: "Thu", from: "09:00", to: "10:15" }
+      - { title: "Lecture 17: Transactions (Room 210)", week: 1, weekday: "Tue", from: "09:00", to: "10:15" }
+      - { title: "Lab 8: Reading query plans (Lab B)", week: 1, weekday: "Wed", from: "15:00", to: "16:50" }
+      - { title: "Lecture 18: Concurrency control (Room 210)", week: 1, weekday: "Thu", from: "09:00", to: "10:15" }
     files_tab_hidden: true
     files:
       - name: "Normalization.pdf"
@@ -126,6 +193,13 @@ courses:
         pages:
           - "Normalization organises a relational database to reduce repeated data. First normal form requires each column to hold a single value and each row to be unique."
           - "Second normal form removes partial dependencies on a composite key. Third normal form removes transitive dependencies, so every non-key column depends only on the key."
+      - name: "Unit 2 - Indexing.pptx"
+        days_ago: 3
+        module: "Unit 2"
+        slides:
+          - ["Indexes", "An index is a separate structure that lets the database find rows by a column's value without reading the whole table."]
+          - ["B+ trees", "Most relational databases keep indexes as B+ trees: balanced trees whose leaves hold the keys in order and link to the next leaf, so lookups and range scans are both fast."]
+          - ["Costs", "Every index makes inserts and updates slower, because the index has to change too, and it takes extra storage. Index the columns that queries filter and join on."]
 
   - code: "STAT 3303"
     name: "Applied Statistics"
@@ -138,6 +212,7 @@ courses:
       - { title: "Project Proposal", due_day: 26, points: 40, submission: "online_text_entry" }
       - { title: "Problem Set 4: Linear Regression", due_day: 45, points: 25, submission: "online_upload" }
       - { title: "Project Report", due_day: 68, points: 100, submission: "online_upload" }
+      - { title: "Final Exam", due_day: 63, points: 150, submission: "on_paper" }
     quizzes:
       - title: "Quiz 1: Sampling Distributions"
         due_day: 1
@@ -151,14 +226,217 @@ courses:
           - question: "A sample of 100 has a standard deviation of 20. What is the standard error of the mean?"
             right: "2"
             wrong: ["0.2", "20", "200"]
+      - title: "Quiz 2: Confidence Intervals"
+        due_day: 8
+        questions:
+          - question: "A 95% confidence interval for the mean means..."
+            right: "95% of intervals built this way contain the true mean"
+            wrong: ["95% of the data lies in the interval", "The sample mean is within 5% of the true mean", "The interval covers 95% of the data's range"]
+          - question: "With everything else the same, a larger sample gives a confidence interval that is..."
+            right: "narrower"
+            wrong: ["wider", "the same width", "centered on zero"]
+          - question: "Which critical value does a 95% confidence interval use with the normal distribution?"
+            right: "1.96"
+            wrong: ["1.64", "2.58", "0.95"]
+      - title: "Quiz 3: P-values and Significance"
+        due_day: 22
+        questions:
+          - question: "A p-value is the probability of..."
+            right: "data at least as extreme as observed, if the null hypothesis is true"
+            wrong: ["the null hypothesis being true", "the alternative hypothesis being true", "making a mistake"]
+          - question: "The p-value is 0.03 and the significance level is 0.05. What do you do?"
+            right: "Reject the null hypothesis"
+            wrong: ["Call the alternative proven", "Fail to reject the null hypothesis", "Raise the significance level"]
+          - question: "A Type I error is..."
+            right: "rejecting a true null hypothesis"
+            wrong: ["failing to reject a false null hypothesis", "choosing the wrong sample size", "a calculation mistake"]
     events:
       - { title: "Project demo day", day: 40, all_day: true }
+      - { title: "Lecture 13: Sampling distributions (Room 204)", week: -1, weekday: "Mon", from: "13:00", to: "14:15" }
+      - { title: "Lecture 14: The Central Limit Theorem (Room 204)", week: -1, weekday: "Wed", from: "13:00", to: "14:15" }
+      - { title: "Lab 6: Simulating sample means (Lab C)", week: -1, weekday: "Thu", from: "15:00", to: "16:50" }
+      - { title: "Lecture 15: Confidence intervals (Room 204)", week: 0, weekday: "Mon", from: "13:00", to: "14:15" }
+      - { title: "Lecture 16: Hypothesis testing (Room 204)", week: 0, weekday: "Wed", from: "13:00", to: "14:15" }
+      - { title: "Lab 7: Intervals in R (Lab C)", week: 0, weekday: "Thu", from: "15:00", to: "16:50" }
+      - { title: "Lecture 17: P-values and errors (Room 204)", week: 1, weekday: "Mon", from: "13:00", to: "14:15" }
+      - { title: "Lecture 18: Comparing two groups (Room 204)", week: 1, weekday: "Wed", from: "13:00", to: "14:15" }
+      - { title: "Lab 8: Two-sample comparisons in R (Lab C)", week: 1, weekday: "Thu", from: "15:00", to: "16:50" }
+    files:
+      - name: "Week 6 - Sampling distributions.pdf"
+        days_ago: 12
+        module: "Week 6"
+        pages:
+          - "A statistic computed from a random sample, such as the sample mean, varies from sample to sample. Its sampling distribution describes that variation over all possible samples of the same size."
+          - "The standard error of the mean is the population standard deviation divided by the square root of the sample size. Larger samples give smaller standard errors."
+          - "The Central Limit Theorem says that for large samples the sampling distribution of the mean is approximately normal, whatever the shape of the population."
+      - name: "Week 8 - Hypothesis testing.pptx"
+        days_ago: 4
+        slides:
+          - ["Hypotheses", "The null hypothesis states no effect or no difference; the alternative states the effect the study looks for."]
+          - ["P-values", "The p-value is the probability of data at least as extreme as observed, if the null hypothesis is true. Small p-values are evidence against the null hypothesis."]
+          - ["Two kinds of error", "A Type I error rejects a true null hypothesis; its probability is the significance level. A Type II error fails to reject a false null hypothesis."]
 
-# Each student takes 2 or 3 of the courses above, by code.
+  - code: "CS 3113"
+    name: "Operating Systems"
+    teacher: "Hiroshi Tanaka"
+    assignments:
+      - { title: "Lab Report 1: Shell Commands", due_day: -20, points: 20, submission: "online_upload" }
+      - { title: "Programming Assignment 1: Process Creation", due_day: -8, points: 50, submission: "online_upload" }
+      - { title: "Midterm Exam", due_day: 9, points: 100, submission: "on_paper" }
+      - { title: "Programming Assignment 2: CPU Scheduler", due_day: 15, points: 60, submission: "online_upload" }
+      - { title: "Lab Report 2: Synchronization", due_day: 29, points: 20, submission: "online_text_entry" }
+      - { title: "Programming Assignment 3: Virtual Memory", due_day: 47, points: 60, submission: "online_upload" }
+      - { title: "Final Exam", due_day: 66, points: 150, submission: "on_paper" }
+    quizzes:
+      - title: "Quiz 1: Processes"
+        due_day: -5
+        questions:
+          - question: "Which system call creates a new process on Unix?"
+            right: "fork()"
+            wrong: ["exec()", "wait()", "kill()"]
+          - question: "What does a context switch save and restore?"
+            right: "The state of a process or thread, such as its registers"
+            wrong: ["The contents of the disk", "The program's source code", "The file system's free list"]
+          - question: "Which state means a process could run but is waiting for the CPU?"
+            right: "Ready"
+            wrong: ["Blocked", "Terminated", "New"]
+      - title: "Quiz 2: CPU Scheduling"
+        due_day: 12
+        questions:
+          - question: "Which scheduling algorithm gives each process a fixed time slice in turn?"
+            right: "Round robin"
+            wrong: ["First come, first served", "Shortest job first", "Priority without preemption"]
+          - question: "Which algorithm gives the lowest average waiting time when job lengths are known?"
+            right: "Shortest job first"
+            wrong: ["Round robin", "First come, first served", "Random selection"]
+          - question: "What is starvation?"
+            right: "A process waits indefinitely because others are always chosen first"
+            wrong: ["Two processes wait for each other forever", "A process uses too much memory", "The CPU has nothing to run"]
+      - title: "Quiz 3: Memory Management"
+        due_day: 36
+        questions:
+          - question: "What does a page table map?"
+            right: "Virtual pages to physical frames"
+            wrong: ["Files to disk blocks", "Processes to CPUs", "Threads to processes"]
+          - question: "What happens on a page fault?"
+            right: "The operating system loads the missing page into memory"
+            wrong: ["The process is stopped for good", "The CPU switches to another core", "The page table is cleared"]
+          - question: "Which replacement policy evicts the page unused for the longest time?"
+            right: "Least recently used"
+            wrong: ["First in, first out", "Most recently used", "Random"]
+    events:
+      - { title: "Lab 5: Process creation with fork (Lab A)", week: -1, weekday: "Mon", from: "15:00", to: "16:50" }
+      - { title: "Lecture 11: Threads (Room 120)", week: -1, weekday: "Tue", from: "11:00", to: "12:15" }
+      - { title: "Lecture 12: CPU scheduling (Room 120)", week: -1, weekday: "Thu", from: "11:00", to: "12:15" }
+      - { title: "Lab 6: A round-robin scheduler (Lab A)", week: 0, weekday: "Mon", from: "15:00", to: "16:50" }
+      - { title: "Lecture 13: Synchronization (Room 120)", week: 0, weekday: "Tue", from: "11:00", to: "12:15" }
+      - { title: "Lecture 14: Deadlock (Room 120)", week: 0, weekday: "Thu", from: "11:00", to: "12:15" }
+      - { title: "Lab 7: Locks and semaphores (Lab A)", week: 1, weekday: "Mon", from: "15:00", to: "16:50" }
+      - { title: "Lecture 15: Memory management (Room 120)", week: 1, weekday: "Tue", from: "11:00", to: "12:15" }
+      - { title: "Lecture 16: Paging (Room 120)", week: 1, weekday: "Thu", from: "11:00", to: "12:15" }
+    files:
+      - name: "Week 5 - Processes and threads.pdf"
+        days_ago: 16
+        module: "Week 5"
+        pages:
+          - "A process is a program in execution, with its own address space, open files and at least one thread. The operating system keeps each process's state in a process control block."
+          - "A thread is a sequence of execution within a process. Threads of one process share its memory and files, so switching between them costs less than switching processes."
+          - "On Unix, fork creates a new process as a copy of the caller, and exec replaces the process's program with a new one."
+      - name: "Week 6 - CPU scheduling.pptx"
+        days_ago: 9
+        module: "Week 6"
+        slides:
+          - ["CPU scheduling", "The scheduler picks which ready process runs next. Its goals include keeping the CPU busy, short waiting times and fairness."]
+          - ["Algorithms", "First come, first served runs processes in arrival order. Shortest job first gives the lowest average waiting time. Round robin gives each process a fixed time slice in turn."]
+          - ["Starvation", "A process starves when it waits indefinitely because others are always chosen first. Aging raises the priority of processes that have waited long."]
+      - name: "Week 8 - Memory management.pdf"
+        days_ago: 1
+        module: "Week 8"
+        only_in_module: true
+        pages:
+          - "Virtual memory gives each process its own address space. The memory management unit translates virtual addresses to physical ones using the page table."
+          - "Memory is divided into fixed-size pages and frames. On a page fault, the operating system loads the missing page from disk into a free frame."
+          - "When no frame is free, a replacement policy chooses a page to evict. Least recently used evicts the page unused for the longest time."
+
+  - code: "MATH 3333"
+    name: "Linear Algebra"
+    teacher: "Sarah Lindqvist"
+    assignments:
+      - { title: "Homework 1: Systems of Linear Equations", due_day: -24, points: 20, submission: "online_upload" }
+      - { title: "Homework 2: Matrix Algebra", due_day: -10, points: 20, submission: "online_upload" }
+      - { title: "Homework 3: Determinants", due_day: 5, points: 20, submission: "online_upload" }
+      - { title: "Midterm Exam", due_day: 18, points: 100, submission: "on_paper" }
+      - { title: "Homework 4: Eigenvalues", due_day: 33, points: 20, submission: "online_upload" }
+      - { title: "Homework 5: Orthogonality", due_day: 52, points: 20, submission: "online_upload" }
+      - { title: "Final Exam", due_day: 67, points: 150, submission: "on_paper" }
+    quizzes:
+      - title: "Quiz 1: Matrix Operations"
+        due_day: -12
+        questions:
+          - question: "If A is 2x3 and B is 3x4, what size is AB?"
+            right: "2x4"
+            wrong: ["3x3", "4x2", "AB is undefined"]
+          - question: "Which property does matrix multiplication not have in general?"
+            right: "Commutativity (AB = BA)"
+            wrong: ["Associativity", "Distributivity over addition", "An identity element"]
+          - question: "What is the transpose of a matrix?"
+            right: "The matrix with its rows and columns swapped"
+            wrong: ["Its inverse", "The matrix with every entry negated", "Its determinant"]
+      - title: "Quiz 2: Determinants"
+        due_day: 6
+        questions:
+          - question: "What is the determinant of the matrix with rows (2, 1) and (4, 3)?"
+            right: "2"
+            wrong: ["10", "-2", "5"]
+          - question: "A square matrix is invertible exactly when its determinant is..."
+            right: "not zero"
+            wrong: ["zero", "positive", "one"]
+          - question: "How does swapping two rows change a matrix's determinant?"
+            right: "It changes its sign"
+            wrong: ["It doubles it", "It leaves it unchanged", "It makes it zero"]
+      - title: "Quiz 3: Eigenvalues"
+        due_day: 30
+        questions:
+          - question: "If Av = λv for a nonzero vector v, what is λ?"
+            right: "An eigenvalue of A"
+            wrong: ["The determinant of A", "The rank of A", "The trace of A"]
+          - question: "What are the eigenvalues of the diagonal matrix with entries 3 and 5?"
+            right: "3 and 5"
+            wrong: ["0 and 8", "15", "8 and 2"]
+          - question: "The eigenvalues of A are the roots of which polynomial?"
+            right: "det(A - λI)"
+            wrong: ["trace(A) - λ", "det(A) - λ", "A - I"]
+    events:
+      - { title: "Lecture 19: Determinants (Room 302)", week: -1, weekday: "Mon", from: "08:00", to: "08:50" }
+      - { title: "Lecture 20: Properties of determinants (Room 302)", week: -1, weekday: "Wed", from: "08:00", to: "08:50" }
+      - { title: "Lecture 21: Cramer's rule (Room 302)", week: -1, weekday: "Fri", from: "08:00", to: "08:50" }
+      - { title: "Lecture 22: Eigenvalues (Room 302)", week: 0, weekday: "Mon", from: "08:00", to: "08:50" }
+      - { title: "Lecture 23: Eigenvectors (Room 302)", week: 0, weekday: "Wed", from: "08:00", to: "08:50" }
+      - { title: "Lecture 24: Diagonalization (Room 302)", week: 0, weekday: "Fri", from: "08:00", to: "08:50" }
+      - { title: "Lecture 25: Orthogonality (Room 302)", week: 1, weekday: "Mon", from: "08:00", to: "08:50" }
+      - { title: "Lecture 26: Gram-Schmidt (Room 302)", week: 1, weekday: "Wed", from: "08:00", to: "08:50" }
+      - { title: "Lecture 27: Least squares (Room 302)", week: 1, weekday: "Fri", from: "08:00", to: "08:50" }
+    files:
+      - name: "Chapter 3 - Determinants.pdf"
+        days_ago: 10
+        module: "Chapter 3"
+        pages:
+          - "The determinant of a 2 by 2 matrix with rows (a, b) and (c, d) is ad - bc. A square matrix is invertible exactly when its determinant is not zero."
+          - "Swapping two rows changes the sign of the determinant. Multiplying a row by k multiplies the determinant by k. Adding a multiple of one row to another leaves it unchanged."
+          - "The determinant of a product is the product of the determinants: det(AB) = det(A) det(B)."
+      - name: "Chapter 4 - Eigenvalues.pptx"
+        days_ago: 2
+        slides:
+          - ["Eigenvalues", "A number λ is an eigenvalue of A if Av = λv for some nonzero vector v, called an eigenvector."]
+          - ["Finding them", "The eigenvalues are the roots of the characteristic polynomial det(A - λI). The eigenvalues of a diagonal matrix are its diagonal entries."]
+          - ["Diagonalization", "An n by n matrix with n independent eigenvectors can be written A = PDP^-1, with the eigenvectors as the columns of P and the eigenvalues on the diagonal of D."]
+
+# Every student takes every course above, by code.
 students:
-  - { name: "Maya Thompson", courses: ["CS 4350", "CS 4513", "STAT 3303"] }
-  - { name: "Liam Novak", courses: ["CS 4350", "CS 4513"] }
-  - { name: "Aisha Bello", courses: ["CS 4350", "STAT 3303"] }
-  - { name: "Diego Alvarez", courses: ["CS 4513", "STAT 3303"] }
-  - { name: "Hannah Schmidt", courses: ["CS 4350", "CS 4513", "STAT 3303"] }
-  - { name: "Wei Chen", courses: ["CS 4350", "STAT 3303"] }
+  - { name: "Maya Thompson", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Liam Novak", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Aisha Bello", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Diego Alvarez", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Hannah Schmidt", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Wei Chen", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
+  - { name: "Sofia Ramirez", courses: ["CS 4350", "CS 4513", "STAT 3303", "CS 3113", "MATH 3333"] }
