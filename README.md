@@ -4,7 +4,13 @@ Cue is a study app for university students who use Canvas. It plans the work, te
 
 The repository has two parts: `server/` (Node.js, Express, SQLite) and `app/` (React Native with Expo).
 
-**Changing the code?** Read [DEVELOPING.md](DEVELOPING.md). It maps the design to the code, shows how a request travels through it, and walks through adding an endpoint and changing a rule.
+## Documentation
+
+- **This README**: how to install, run and test Cue.
+- **[User guide](docs/USER_GUIDE.md)**: a first walkthrough for students, from logging in to finding your weakest topic.
+- **[User's manual](docs/USER_MANUAL.md)**: every screen, setting and message in detail, with troubleshooting and known limits.
+- **[Developer guide](DEVELOPING.md)**: how the design maps to the code, how a request travels through it, and how to add an endpoint or change a rule.
+- **[Architecture and design](<Cue Architecture and Design.pdf>)**: the subsystems, design decisions and patterns. Each feature's design spec and plan are in [docs/superpowers](docs/superpowers).
 
 ## Requirements
 
