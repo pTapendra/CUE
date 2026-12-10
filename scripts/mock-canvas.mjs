@@ -91,8 +91,9 @@ function buildData(seed, start) {
   const students = seed.students.map((s, si) => ({
     id: 1 + si,
     name: s.name,
-    // Personal access token for "connect with a token": the first name in lowercase.
-    personalToken: s.name.split(" ")[0].toLowerCase(),
+    // Personal access token for "connect with a token": first name in lowercase + "-mock-token".
+    // Cue refuses tokens under 10 characters, so the first name alone is too short.
+    personalToken: `${s.name.split(" ")[0].toLowerCase()}-mock-token`,
     courseIds: courses.filter((c) => s.courses.includes(c.course_code)).map((c) => c.id),
   }));
   return { courses, students };
@@ -415,6 +416,6 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log(`  CUE_CANVAS_CLIENT_ID=${CLIENT_ID}`);
   console.log(`  CUE_CANVAS_CLIENT_SECRET=${CLIENT_SECRET}`);
   console.log("  CUE_ALLOW_INSECURE_CANVAS=1\n");
-  console.log("To connect with a token instead, use the address above and a student's first name as the token:");
+  console.log("To connect with a token instead, use the address above and one of these tokens:");
   console.log(`  ${data.students.map((s) => `${s.personalToken} (${s.name})`).join(", ")}\n`);
 });
