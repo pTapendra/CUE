@@ -130,6 +130,16 @@ describe('dueSoon', () => {
       'next-monday-just-before',
     ]);
   });
+
+  it('leaves out events, such as classes: they are times to be somewhere, not work that is due', () => {
+    const items = [
+      item({ id: 'lecture', kind: 'event', dueAt: iso(nov(3, 9)), endsAt: iso(nov(3, 10, 15)) }),
+      item({ id: 'exam', kind: 'exam', dueAt: iso(nov(4, 10)) }),
+      item({ id: 'homework', dueAt: iso(nov(3, 23, 59)) }),
+    ];
+
+    expect(dueSoon(items, now).map((i) => i.id)).toEqual(['homework', 'exam']);
+  });
 });
 
 describe('noDate', () => {

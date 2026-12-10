@@ -42,11 +42,14 @@ export function pickUpNext(blocks: StudyBlock[], items: Item[], now: Date): UpNe
   return needsPlan ? { kind: 'plan' } : null;
 }
 
-/** Items due from now until the same time a week later (in local days), not done, soonest first. */
+/**
+ * Work due from now until the same time a week later (in local days), not done, soonest first.
+ * Events, such as classes, are left out: they are times to be somewhere, shown on the Schedule.
+ */
 export function dueSoon(items: Item[], now: Date): Item[] {
   const until = addDays(now, DUE_SOON_DAYS);
   return items
-    .filter((i) => i.status !== 'done' && within(i.dueAt, now, until))
+    .filter((i) => i.kind !== 'event' && i.status !== 'done' && within(i.dueAt, now, until))
     .sort((a, b) => time(a.dueAt!) - time(b.dueAt!));
 }
 
