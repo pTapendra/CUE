@@ -302,7 +302,8 @@ module CueDemoSeed
   end
 end
 
-text = $stdin.read
+# The data is UTF-8 (λ in the Linear Algebra material), whatever the locale.
+text = $stdin.read.force_encoding(Encoding::UTF_8)
 abort "No demo data came in on stdin (expected seed/local-canvas-seed.yml)." if text.to_s.strip.empty?
 yaml, files = text.split(/^#{Regexp.escape(CueDemoSeed::FILES_MARKER)}$/, 2)
 Time.zone = CueDemoSeed::ZONE

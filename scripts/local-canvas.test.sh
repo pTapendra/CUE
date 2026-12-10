@@ -1157,6 +1157,21 @@ test_seed_loader_has_the_rules_but_no_data() {
   assert_false "never uses the word" grep -qi 'spr[i]nt' "$HERE/local-canvas-seed.rb"
 }
 
+# The loader reads the data whatever the locale: a letter outside ASCII (the
+# Linear Algebra material has λ) mustn't depend on the shell's language. Runs
+# the loader's reading lines alone, since the rest needs Canvas.
+test_seed_ruby_reads_non_ascii_data_whatever_the_locale() {
+  local got
+  got="$(printf 'q: "\xce\xbb"\n--- # cue-seed-files\n{"files":{}}\n' | LANG=C LC_ALL=C ruby -e '
+    src = File.read(ARGV[0], encoding: "UTF-8")
+    code = src[/^text = \$stdin\.read.*?^yaml, files = text\.split\(.*?\n/m]
+    module CueDemoSeed; FILES_MARKER = "--- # cue-seed-files"; end
+    text = yaml = files = nil # so the lines eval sets are readable here
+    eval(code)
+    print yaml.strip' "$HERE/local-canvas-seed.rb" 2>&1)"
+  assert_eq "reads it whole" 'q: "λ"' "$got"
+}
+
 # A class dated by week and weekday counts from the Monday of the week the seed
 # runs in (Monday to Sunday), so it lands on its weekday whatever day that is.
 # 2026-12-09 is a Wednesday and 2026-12-13 a Sunday.
